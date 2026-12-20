@@ -9,7 +9,7 @@
 
 static uint32_t g_out[2048]; static unsigned g_n=0;
 bool write_block( uint32_t * begin, uint32_t size_words) { for(uint32_t i=0;i<size_words;i++) g_out[g_n++]=begin[i]; return true; }
-void FLASH_write( uint32_t * dest, uint32_t * source, unsigned n_words, bool) { for(unsigned i=0;i<n_words;i++) dest[i]=source[i]; }
+__attribute__((weak)) void FLASH_write( uint32_t * dest, uint32_t * source, unsigned n_words, bool) { for(unsigned i=0;i<n_words;i++) dest[i]=source[i]; }
 
 struct test_log_file : public flexible_log_file_t {
   test_log_file() : flexible_log_file_t(0,0) {}
