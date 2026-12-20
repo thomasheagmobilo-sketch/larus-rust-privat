@@ -1,0 +1,8 @@
+[workspace]
+resolver = "2"
+members = ["larus_eeprom", "larus_update", "host"]
+[profile.release]
+opt-level = "s"
+lto = "fat"
+panic = "abort"
+codegen-units = 1

@@ -1,0 +1,29 @@
+[package]
+name = "fw_skel"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+embassy-stm32 = { version = "0.6", features = ["stm32f407vg", "time-driver-any", "rt", "exti", "unstable-pac"] }
+embassy-executor = { version = "0.10", features = ["platform-cortex-m", "executor-thread"] }
+embassy-time = { version = "0.5", features = [] }
+embassy-usb = "0.6"
+embassy-futures = "0.1"
+embassy-sync = "0.9"
+cortex-m = { version = "0.7", features = ["critical-section-single-core"] }
+cortex-m-rt = "0.7"
+panic-halt = "1.0"
+static_cell = "2.1.1"
+
+[build-dependencies]
+cc = "1"
+
+[profile.release]
+opt-level = "s"
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+debug = false
+
+[dependencies.larus_algo]
+path = "../algo/larus_algo"

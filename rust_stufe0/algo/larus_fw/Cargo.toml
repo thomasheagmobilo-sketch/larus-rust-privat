@@ -1,0 +1,17 @@
+[package]
+name = "larus_fw"
+version = "0.1.0"
+edition = "2021"
+license = "GPL-3.0-or-later"
+description = "extern-C-Huelle um larus_algo fuer die gemischte Larus-Firmware (nur lokal, Bearbeitung von GPL-3-Code)"
+
+[lib]
+crate-type = ["staticlib", "rlib"]
+
+[features]
+default = []
+# Module einzeln zuschaltbar (Firmware-Schalter je Modul)
+navigator = ["larus_algo/extcal"]
+
+[dependencies]
+larus_algo = { path = "../larus_algo", default-features = false, features = ["fw", "c-math"] }

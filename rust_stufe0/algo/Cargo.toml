@@ -1,0 +1,19 @@
+[workspace]
+resolver = "2"
+members = ["larus_algo", "harness", "larus_fw"]
+
+[profile.release]
+opt-level = 3
+
+# Firmware-Profil: klein (opt-level s), LTO, panic=abort
+[profile.fw]
+inherits = "release"
+opt-level = "s"
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+debug = false
+
+[profile.fwz]
+inherits = "fw"
+opt-level = "z"

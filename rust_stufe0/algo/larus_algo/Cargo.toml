@@ -1,0 +1,80 @@
+[package]
+name = "larus_algo"
+version = "0.1.0"
+edition = "2021"
+license = "GPL-3.0-or-later"
+description = "Rust-Portierung der Larus Generic_Algorithms (Bearbeitung von Klaus Schaefers GPL-3-Code, nur lokal)"
+
+[features]
+default = ["alloc"]
+# Zeichenpuffer-Module (ascii, nmea, persistent) brauchen `alloc`; die Firmware-Staticlib laeuft ohne
+alloc = []
+# Mischbetrieb: arm_sin_f32/arm_cos_f32 aus der C-Firmware aufrufen (spart die doppelte Tabelle, 2,2 KB)
+c-math = []
+# Hardware-vfma (Cortex-M4F) statt libm::fmaf (Software)
+hwfma = []
+# Kalibrierer als externe Objekte (Zeiger) statt im Ahrs eingebettet (Firmware: mag_calc-Region)
+extcal = []
+# Firmware-Modell (treu zur C++-Firmware: CMSIS-Mathe fusioniert, NAV -O0 ohne Fusion, Newlib-powf)
+fw = ["cmsis", "fma", "o0", "hwfma"]
+# Host-Pruefstand: Mathe-Funktionen (sinf, cosf, ...) aus der System-libm statt aus der libm-Crate
+sys-libm = []
+# Firmware-Mathe (CMSIS sin/cos/atan2, my_asinf) statt libm
+fma = []
+cmsis = []
+# NAV_Algorithms wie in der echten Firmware (-O0): ohne Fusion; nur Math_functions fusioniert
+o0 = []
+# Mutanten fuer die Wirksamkeitspruefung des Pruefstands
+mutant1 = []
+mutant2 = []
+mutant3 = []
+mutant4 = []
+mutant5 = []
+mutant6 = []
+mutant7 = []
+mutant8 = []
+mutant9 = []
+mutant10 = []
+mutant11 = []
+mutant12 = []
+mutant13 = []
+mutant14 = []
+mutant15 = []
+mutant16 = []
+mutant17 = []
+mutant18 = []
+mutant19 = []
+mutant20 = []
+mutant21 = []
+mutant22 = []
+mutant23 = []
+mutant24 = []
+mutant25 = []
+mutant26 = []
+mutant27 = []
+mutant28 = []
+mutant29 = []
+mutant30 = []
+mutant31 = []
+mutant32 = []
+mutant33 = []
+mutant34 = []
+mutant35 = []
+mutant36 = []
+mutant37 = []
+mutant38 = []
+mutant39 = []
+mutant40 = []
+mutant41 = []
+mutant42 = []
+mutant43 = []
+mutant44 = []
+mutant45 = []
+mutant46 = []
+mutant47 = []
+mutant_o1 = []
+mutant_o7 = []
+mutant_o9 = []
+
+[dependencies]
+libm = "0.2"

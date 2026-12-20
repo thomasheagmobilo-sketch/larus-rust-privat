@@ -1,0 +1,3 @@
+LARUS-RS fw4 start
+MS5611 ok
+MTi ok, 100 Hz

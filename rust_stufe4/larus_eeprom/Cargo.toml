@@ -1,0 +1,14 @@
+[package]
+name = "larus_eeprom"
+version = "0.1.0"
+edition = "2021"
+license = "GPL-3.0-or-later"
+description = "EEPROM-Emulation der Larus-Firmware im ALTEN Flash-Format (Rust, no_std, ohne alloc). Bearbeitung von Klaus Schaefers GPL-3-Code, nur lokal."
+
+[features]
+# Mutanten fuer die Wirksamkeitspruefung des Pruefstands
+mutant1 = []
+mutant2 = []
+mutant3 = []
+mutant4 = []
+mutant5 = []

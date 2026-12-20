@@ -1,0 +1,22 @@
+# Gesamt-Simulator: SD-Karte + Sensoren + GNSS-Flug (STM32-Firmware in Renode)
+# Umgebungsvariablen:
+#   SD_IMAGE       Karten-Image (Standard sd/sdkarte.img; Kopie verwenden!)
+#   GNSS_CSV / GNSS_SEKUNDEN / GNSS_START / GNSS_MODUS   siehe gnss/README.md
+#   SENSOR_CSV     Sensor-Flugdatei (aus flug_zu_sensoren.py; t0 = 12 s)
+#   GNSS_EREIGNISSE  "120:sdio RemoveCard;125:sdio InsertCard;300:fixoff;330:fixon;400:sensoren PitotValid false"  (Flugzeit in s)
+python "import os; os.environ.setdefault('SD_IMAGE','/Volumes/Arbeit/bau/renode_sim/larus_s2/sd/sdkarte.img')"
+python "import os; monitor.Parse('$sd_image=\"%s\"' % os.environ['SD_IMAGE'])"
+include @/Volumes/Arbeit/bau/renode_sim/larus_s2/sd/sd_start.resc
+include @/Volumes/Arbeit/bau/renode_sim/larus_s2/sensoren/sensoren.resc
+python "import sys; sys.path.insert(0,'/Volumes/Arbeit/bau/renode_sim/larus_s2'); import auswertung; auswertung.installieren(monitor); import replay; replay.installieren(monitor); import probe_cal; probe_cal.installieren(monitor); probe_cal.installieren_dbg(monitor); probe_cal.gnss_rom_patch(monitor); probe_cal.installieren_cfg(monitor); probe_cal.installieren_conf(monitor); probe_cal.installieren_dl(monitor); probe_cal.installieren_ahrs(monitor)"
+python "import os; os.environ.get('SENSOR_CSV') and monitor.Parse('sensoren LoadFlight @%s' % os.environ['SENSOR_CSV'])"
+# optional: WWDG-Modell + Reset-Ablauf (nur mit RESET_MODELL=1)
+python "import os; os.environ.get('RESET_MODELL')=='1' and monitor.Parse('include @/Volumes/Arbeit/bau/renode_sim/larus_s2/reset/reset.resc')"
+# Stufe 2: NMEA-Ausgaben (USART1/USART2) in Dateien mitschreiben
+python "import os; d=os.environ.get('UART_DIR'); d and [monitor.Parse('usart%d CreateFileBackend @%s/usart%d.txt true' % (n, d, n)) for n in (1,2)]"
+include @/Volumes/Arbeit/bau/renode_sim/larus_s2/gnss/gnss_einspeisen.resc
+echo "sat_fix_type (1=Fix):"
+sysbus ReadByte $ADR_SAT_FIX_TYPE
+sdio Statistik
+python "import auswertung; auswertung.bericht(monitor); import replay; replay.bericht(); import probe_cal; probe_cal.bericht(monitor); probe_cal.bericht_dbg(monitor); probe_cal.bericht_ahrs(monitor)"
+quit

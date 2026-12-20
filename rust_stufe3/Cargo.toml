@@ -1,0 +1,6 @@
+[workspace]
+resolver = "2"
+members = ["crates/wlan_proto", "crates/larus_web", "crates/larus_core", "crates/host_tests"]
+exclude = ["esp"]
+[profile.release]
+opt-level = 2

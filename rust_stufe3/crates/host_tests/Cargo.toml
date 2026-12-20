@@ -1,0 +1,20 @@
+[package]
+name = "host_tests"
+version = "0.1.0"
+edition = "2021"
+[dependencies]
+wlan_proto = { path = "../wlan_proto" }
+larus_web = { path = "../larus_web" }
+larus_core = { path = "../larus_core" }
+[[bin]]
+name = "replay"
+path = "src/bin/replay.rs"
+[[bin]]
+name = "web_replay"
+path = "src/bin/web_replay.rs"
+[[bin]]
+name = "wifi_replay"
+path = "src/bin/wifi_replay.rs"
+[[bin]]
+name = "can_replay"
+path = "src/bin/can_replay.rs"

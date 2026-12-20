@@ -1,0 +1,7 @@
+target/
+venv/
+*.bin
+build/
+sim/laeufe/
+sim/rec/
+fw4/target*/

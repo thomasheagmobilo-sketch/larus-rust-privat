@@ -1,0 +1,9 @@
+target/
+out/
+*.log
+*.bin
+.DS_Store
+venv/
+build/
+fw4/
+replay/

@@ -1,0 +1,229 @@
+/***********************************************************************//**
+ * @file 		persistent_data.cpp
+ * @brief 		definitions for persistent data in EEPROM or config. file
+ * @author		Dr. Klaus Schaefer
+ * @copyright 		Copyright 2021 Dr. Klaus Schaefer. All rights reserved.
+ * @license 		This project is released under the GNU Public License GPL-3.0
+
+    <Larus Flight Sensor Firmware>
+
+    This program is free software: you can redistribute it and/or modify
+    it under the terms of the GNU General Public License as published by
+    the Free Software Foundation, either version 3 of the License, or
+    (at your option) any later version.
+
+    This program is distributed in the hope that it will be useful,
+    but WITHOUT ANY WARRANTY; without even the implied warranty of
+    MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+    GNU General Public License for more details.
+
+    You should have received a copy of the GNU General Public License
+    along with this program.  If not, see <http://www.gnu.org/licenses/>.
+
+ **************************************************************************/
+
+#include "system_configuration.h"
+#include "embedded_memory.h"
+#include "embedded_math.h"
+#include "persistent_data.h"
+#include "string.h"
+
+ROM persistent_data_t PERSISTENT_DATA[]=
+    {
+	{SENS_TILT_ROLL,"SensTilt_Roll",	true,  0.0f, 0}, 	//! IMU Sensor tilt angle signed / degrees front right down frame
+	{SENS_TILT_PITCH,"SensTilt_Pitch",	true,  0.0f, 0}, 	//! IMU Sensor tilt angle signed
+	{SENS_TILT_YAW, "SensTilt_Yaw",		true,  0.0f, 0},  	//! IMU Sensor tilt angle signed
+
+	{PITOT_OFFSET,	"Pitot_Offset",		false,  0.0f, 0},	//! Pitot offset signed / Pa
+	{PITOT_SPAN, 	"Pitot_Span",		false,  1.0f, 0},	//! Pitot Span signed (around 1.0f)
+	{QNH_OFFSET, 	"QNH-delta",		false,  0.0f, 0},	//! Absolute pressure sensor offset signed / Pa
+
+	{MAG_AUTO_CALIB, "Mag_Auto_Calib",	false,  0.0f, 0},	//! Magnetic calibration automatic (legacy / compatibility)
+
+	{VARIO_TC,	"Vario_TC",		false, 2.0f, 0}, 	//! Vario time constant unsigned
+	{VARIO_INT_TC,	"Vario_Int_TC",		false, 30.0f, 0},	//! Vario integrator time constant
+	{WIND_TC,	"Wind_TC",		false, 5.0f, 0}, 	//! Wind fast time constant
+	{MEAN_WIND_TC,	"Mean_Wind_TC",		false, 30.0f, 0},	//! Wind slow time constant
+	{HORIZON,	"HorizBlockUntil",	false, 3.12969516e-34f, 0}, //! Horizon output blocked until 2000-01-01
+	{VARIO_P_TC,	"Vario_P_TC",		false, 3.0f, 0}, 	//! Pneumatic Vario time constant
+
+	{GNSS_CONFIGURATION, "GNSS_CONFIG",	false, 1.0f, 0},	//! type of GNSS system
+	{ANT_BASELENGTH, "ANT_BASELEN",		false, 1.0f, 0},	//! Slave DGNSS antenna baselength / mm
+	{ANT_SLAVE_DOWN, "ANT_SLAVE_DOWN",	false, 0.0f, 0},	//! Slave (rear) DGNSS antenna higher / m, sign: see update_diff_GNSS()
+	{ANT_SLAVE_RIGHT,"ANT_SLAVE_RIGHT",	false, 0.0f, 0},	//! Slave (rear) DGNSS antenna further left / m
+    };
+
+ROM unsigned PERSISTENT_DATA_ENTRIES = sizeof(PERSISTENT_DATA) / sizeof(persistent_data_t);
+
+bool all_EEPROM_parameters_available( void)
+{
+  float dummy;
+  for( 	const persistent_data_t * parameter = PERSISTENT_DATA;
+	parameter < PERSISTENT_DATA + PERSISTENT_DATA_ENTRIES;
+	++parameter)
+    {
+      if( true == read_EEPROM_value( parameter->id, dummy)) // parameter missing
+	return false;
+    }
+  return true;
+}
+
+bool ensure_EEPROM_parameter_integrity( void)
+{
+  float value;
+  const persistent_data_t * parameter = PERSISTENT_DATA;
+  while( parameter < PERSISTENT_DATA + PERSISTENT_DATA_ENTRIES)
+    {
+      if( true == read_EEPROM_value( parameter->id, value)) // parameter missing
+	{
+	  bool success = write_EEPROM_value( parameter->id, parameter->default_value);
+	  if( not success)
+	    return false;
+	}
+      ++parameter;
+    }
+
+  // an unknown GNSS type stopped the firmware at every start
+  if( ( not read_EEPROM_value( GNSS_CONFIGURATION, value))
+      && not( ( value >= (float)GNSS_M9N) && ( value <= (float)GNSS_X20D))) // also NaN
+    {
+      bool success = write_EEPROM_value( GNSS_CONFIGURATION, (float)GNSS_M9N);
+      if( not success)
+	return false;
+    }
+
+  // avoid exception if antenna base length set too short or zero
+  (void)read_EEPROM_value( ANT_BASELENGTH, value);
+  if( not( value >= 0.5f)) // not acceptable, also NaN
+    {
+      value = 1.0f;
+      bool success = write_EEPROM_value( ANT_BASELENGTH, value);
+      if( not success)
+	return false;
+    }
+
+  return true;
+}
+
+static bool is_mnemonic_character( char c)
+{
+  return ( c >= 'A' && c <= 'Z') || ( c >= 'a' && c <= 'z') || ( c >= '0' && c <= '9') || c == '_' || c == '-';
+}
+
+//! find the parameter whose name starts the given line ("name = value")
+//! the whole name must match: "Vario_TC" does not match "Vario_TCx"
+const persistent_data_t * find_parameter_from_name( char * name)
+{
+  for( const persistent_data_t *parameter = PERSISTENT_DATA; parameter < (PERSISTENT_DATA+PERSISTENT_DATA_ENTRIES); ++parameter )
+    {
+      size_t length = strlen( parameter->mnemonic);
+      if( 0 == strncmp( parameter->mnemonic, name, length) && ! is_mnemonic_character( name[length]))
+	return parameter;
+    }
+  return 0;
+}
+
+const persistent_data_t * find_parameter_from_ID( EEPROM_PARAMETER_ID id)
+{
+  for( const persistent_data_t *parameter = PERSISTENT_DATA; parameter < (PERSISTENT_DATA+PERSISTENT_DATA_ENTRIES); ++parameter )
+    if( parameter->id == id)
+      return parameter;
+  return 0;
+}
+
+#if UNIX != 1
+
+#include "my_assert.h"
+
+//! the stored 16 bit values saturate: converting a value outside the range
+//! wraps around, e.g. a wind time constant of 120 s was stored as 20 s
+static uint16_t to_u16( float value)
+{
+  if( not( value > 0.0f)) // also NaN
+    return 0;
+  return value >= 65535.0f ? 65535 : (uint16_t)value;
+}
+
+static int16_t to_i16( float value)
+{
+  if( value >= 32767.0f)
+    return 32767;
+  if( value <= -32768.0f)
+    return -32768;
+  return value == value ? (int16_t)value : 0; // NaN
+}
+
+bool EEPROM_convert( EEPROM_PARAMETER_ID id, EEPROM_data_t & EEPROM_value, float & value , bool read )
+{
+  switch(id)
+  {
+    case BOARD_ID:
+    case GNSS_CONFIGURATION:
+    case MAG_AUTO_CALIB:
+    case HORIZON:
+      if( read)
+	value = (float)(EEPROM_value.u16);
+      else
+	EEPROM_value.u16 = to_u16( round(value));
+      break;
+    case QNH_OFFSET:
+    case PITOT_OFFSET:
+      if( read)
+	value = ( float)(EEPROM_value.i16);
+      else
+	EEPROM_value.i16 = to_i16( value);
+      break;
+    case PITOT_SPAN:
+      if( read)
+	value = ( (float)(EEPROM_value.i16) / 32768.0f) + 1.0f;
+      else
+	{
+	  EEPROM_value.i16 = to_i16( (value - 1.0f) * 32768.0f);
+	}
+      break;
+    case ANT_BASELENGTH: // max +/- 32.768 m
+    case ANT_SLAVE_DOWN:
+    case ANT_SLAVE_RIGHT:
+      if( read)
+	value = (float)(EEPROM_value.i16) * 0.001f;
+      else
+	EEPROM_value.i16 = to_i16( value * 1000.0f);
+      break;
+      break;
+    case SENS_TILT_ROLL:
+    case SENS_TILT_PITCH:
+    case SENS_TILT_YAW:
+      if( read)
+	value = (float)(EEPROM_value.i16) / 32768.0f * M_PI_F;
+      else
+	{
+	  if( value < -M_PI_F)
+	    value += 2.0f * M_PI_F;
+	  if( value >= M_PI_F)
+	    value -= 2 * M_PI_F;
+	  int ivalue = (int) round(value * 32768.0f / M_PI_F);
+	  if( ivalue >= 32768)
+	    ivalue = 32767;
+	  EEPROM_value.i16 = (int16_t)ivalue;
+	}
+      break;
+    case VARIO_TC:
+    case VARIO_P_TC:
+    case VARIO_INT_TC:
+    case WIND_TC:
+    case MEAN_WIND_TC:
+      if( read)
+	value = (float)(EEPROM_value.u16) / 655.36f;
+      else
+	EEPROM_value.u16 = to_u16( value * 655.36f);
+      break;
+    case EEPROM_PARAMETER_ID_END:
+    default:
+	value = 0.0f; // just to be sure ...
+	return true; // error
+      break;
+  }
+  return false; // OK
+}
+
+#endif

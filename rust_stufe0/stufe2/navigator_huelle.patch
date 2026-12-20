@@ -1,0 +1,223 @@
+diff --git a/sw_stm32/Communication/communicator.cpp b/sw_stm32/Communication/communicator.cpp
+index a417ee8..7c0ffed 100644
+--- a/sw_stm32/Communication/communicator.cpp
++++ b/sw_stm32/Communication/communicator.cpp
+@@ -454,11 +454,7 @@ communicator_runnable (void*)
+     }     // IMU 100Hz loop
+ }         // task runnable
+ 
+-#ifdef LARUS_RS_SIMBIG
+-#define STACKSIZE 8192   // Simulator-Variante: 32 KB Stack, passt NICHT in den echten RAM
+-#else
+ #define STACKSIZE 2048
+-#endif
+ static uint32_t __ALIGNED(STACKSIZE*sizeof(uint32_t)) stack_buffer[STACKSIZE];
+ 
+ static ROM TaskParameters_t p =
+diff --git a/sw_stm32/Communication/magnetic_matrix_calculator.cpp b/sw_stm32/Communication/magnetic_matrix_calculator.cpp
+index 30493d1..93215f2 100644
+--- a/sw_stm32/Communication/magnetic_matrix_calculator.cpp
++++ b/sw_stm32/Communication/magnetic_matrix_calculator.cpp
+@@ -11,7 +11,11 @@
+ #define MAG_CALC_DATA_SIZE 8192
+ magnetic_calculation_data_t __attribute__((section(".mag_calc_data"))) temporary_mag_calculation_data;
+ compass_calibrator_3D_t __attribute__((section(".mag_calc_data"))) compass_calibrator_3D( temporary_mag_calculation_data);
+-compass_calibrator_3D_t __attribute__((section(".mag_calc_data"))) external_compass_calibrator_3D( temporary_mag_calculation_data);
++compass_calibrator_3D_t __attribute__((section(".mag_calc_data"))) external_compass_calibrator_3D( temporary_mag_calculation_data
++#ifdef LARUS_RS_NAVIGATOR
++    , true
++#endif
++    );
+ 
+ COMMON Queue <bool> calculation_request( 4);
+ 
+@@ -44,7 +48,11 @@ static void magnetic_calculator_runnable ( void *)
+     }
+ }
+ 
++#ifdef LARUS_RS_NAVIGATOR
++#define STACKSIZE 512   // Rust-calculate braucht mehr als 1 KB Stack
++#else
+ #define STACKSIZE 256
++#endif
+ static uint32_t __ALIGNED(STACKSIZE*sizeof(uint32_t)) stack_buffer[STACKSIZE];
+ 
+ static TaskParameters_t p =
+diff --git a/sw_stm32/lib/NAV_Algorithms/compass_calibrator_3D.cpp b/sw_stm32/lib/NAV_Algorithms/compass_calibrator_3D.cpp
+index 5cd9b54..33de1a7 100644
+--- a/sw_stm32/lib/NAV_Algorithms/compass_calibrator_3D.cpp
++++ b/sw_stm32/lib/NAV_Algorithms/compass_calibrator_3D.cpp
+@@ -26,6 +26,7 @@
+ #include "embedded_math.h"
+ #include <matrix_functions.h>
+ #include "compass_calibrator_3D.h"
++#ifndef LARUS_RS_NAVIGATOR
+ #include "NAV_tuning_parameters.h"
+ 
+ #if PRINT_3D_MAG_PARAMETERS
+@@ -402,3 +403,5 @@ float3vector compass_calibrator_3D_t::calibrate( const float3vector &induction)
+ 
+     return retv;
+   }
++
++#endif // LARUS_RS_NAVIGATOR
+diff --git a/sw_stm32/lib/NAV_Algorithms/compass_calibrator_3D.h b/sw_stm32/lib/NAV_Algorithms/compass_calibrator_3D.h
+index a5555eb..2f41c9b 100644
+--- a/sw_stm32/lib/NAV_Algorithms/compass_calibrator_3D.h
++++ b/sw_stm32/lib/NAV_Algorithms/compass_calibrator_3D.h
+@@ -46,6 +46,49 @@ typedef float computation_float_type;
+ #define ARM_MAT_INVERSE arm_mat_inverse_f32
+ #endif
+ 
++#ifdef LARUS_RS_NAVIGATOR
++//! Rust-Mischbetrieb: der Kalibrierer lebt in Rust (larus_algo). Das Objekt bleibt ein C++-Global in der mag_calc-Region
++//! (gemeinsam mit dem Rechen-Task); der Navigator in Rust haelt nur einen Zeiger darauf.
++#include "larus_rs.h"
++#include "float3matrix.h"
++class magnetic_calculation_data_t { public: alignas(4) uint8_t raw[1408]; };
++class compass_calibrator_3D_t
++{
++public:
++  enum { AXES=3, PARAMETERS=4, OBSERVATIONS=40, INVALID=-1, EXTERNAL_FIELD_UNIT=48};
++  compass_calibrator_3D_t( magnetic_calculation_data_t &_d, bool external = false) : d( _d)
++  { larus_cal_init( buf, external); }
++  void start_learning( void) { larus_cal_start_learning( buf); }
++  static bool is_plausible( const float * p, float field_unit = 1.0f) { return larus_cal_is_plausible( p, field_unit); }
++  bool calculate( void) { return larus_cal_calculate( buf, &d); }
++  static void rotate_parameters( float * parameters, const float3matrix & rotation)
++  {
++    float r[9];
++    for( unsigned i=0; i<3; ++i) for( unsigned j=0; j<3; ++j) r[i*3+j] = rotation.e[i][j];
++    larus_cal_rotate_parameters( parameters, r);
++  }
++  bool is_measured( void) const { return larus_cal_is_measured( buf); }
++  bool available( void) const { return larus_cal_available( buf); }
++  const float * get_current_parameters( void) const { return larus_cal_get_parameters( buf); }
++  void set_current_parameters( const float * source, bool using_orientation_defaults = false)
++  { larus_cal_set_parameters( buf, source, using_orientation_defaults); }
++  float3vector calibrate( const float3vector &induction) const
++  { float i[3] = { induction[0], induction[1], induction[2]}, o[3]; larus_cal_calibrate( buf, i, o); return float3vector( o); }
++  bool learn( const float3vector &obs, const float3vector &exp, float heading, bool turning_right, float error_margin, float mag_disturbance)
++  {
++    float a[3] = { obs[0], obs[1], obs[2]}, b[3] = { exp[0], exp[1], exp[2]};
++    return larus_cal_learn( buf, a, b, heading, turning_right, error_margin, mag_disturbance);
++  }
++  void * raw( void) { return buf; }
++private:
++  alignas(8) uint8_t buf[LARUS_CALIBRATOR_SIZE];
++  magnetic_calculation_data_t & d;
++};
++extern compass_calibrator_3D_t compass_calibrator_3D;
++extern compass_calibrator_3D_t external_compass_calibrator_3D;
++void trigger_compass_calibrator_3D_calculation( bool use_external_magnetometer);
++extern magnetic_calculation_data_t temporary_mag_calculation_data;
++#else
+ class magnetic_calculation_data_t;
+ 
+ //! 3 dimensional magnetic sensor transfer matrix
+@@ -163,4 +206,6 @@ extern compass_calibrator_3D_t external_compass_calibrator_3D;
+ void trigger_compass_calibrator_3D_calculation( bool use_external_magnetometer);
+ extern magnetic_calculation_data_t temporary_mag_calculation_data;
+ 
++#endif // LARUS_RS_NAVIGATOR
++
+ #endif /* NAV_ALGORITHMS_COMPASS_CALIBRATOR_3D_H_ */
+diff --git a/sw_stm32/lib/NAV_Algorithms/navigator.h b/sw_stm32/lib/NAV_Algorithms/navigator.h
+index 12eff6a..c722c21 100644
+--- a/sw_stm32/lib/NAV_Algorithms/navigator.h
++++ b/sw_stm32/lib/NAV_Algorithms/navigator.h
+@@ -47,7 +47,8 @@ struct rs_v3 { float a[3]; rs_v3( const float3vector &v) { a[0]=v[0]; a[1]=v[1];
+ class navigator_t
+ {
+ public:
+-  navigator_t (void) { float c[9]; cfg( c); larus_navigator_init( buf, c); }
++  navigator_t (void) { float c[9]; cfg( c); larus_navigator_init( buf, c);
++    larus_navigator_set_calibrators( buf, compass_calibrator_3D.raw(), external_compass_calibrator_3D.raw()); }
+   void tune(void) { float c[9]; cfg( c); larus_navigator_tune( buf, c); }
+   void update_magnetic_induction_data( float declination, float inclination)
+   { larus_navigator_update_magnetic_induction_data( buf, declination, inclination); }
+@@ -88,6 +89,9 @@ public:
+   {
+     body_acceleration = acc; body_gyro = gyro;
+     larus_navigator_update_at_100hz( buf, rs_v3(acc).a, rs_v3(mag).a, rs_v3(gyro).a, rs_v3(x_mag).a, x_mag_valid);
++    for( unsigned w=0; w<2; ++w) // Rechenanforderung an den Rechen-Task, wie AHRS.cpp
++      for( uint32_t n = larus_navigator_take_calc_requests( buf, w); n > 0; --n)
++	trigger_compass_calibrator_3D_calculation( w == 1);
+   }
+   bool update_at_10Hz ( bool static_pressure_valid = true)
+   { bool r = larus_navigator_update_at_10hz( buf, static_pressure_valid); forward_event(); return r; }
+@@ -107,16 +111,8 @@ public:
+   }
+   const float3vector & get_body_acceleration( void) const { return body_acceleration; }
+   const float3vector & get_body_gyro( void) const { return body_gyro; }
+-  //! die C++-Kalibrierparameter (aus dem EEPROM / Orientierung) in das Rust-AHRS uebernehmen
+-  void sync_compass_calibrators( void)
+-  {
+-    const float * p = compass_calibrator_3D.get_current_parameters();
+-    if( p != 0)
+-      larus_navigator_set_compass( buf, false, p, not compass_calibrator_3D.is_measured());
+-    p = external_compass_calibrator_3D.get_current_parameters();
+-    if( p != 0)
+-      larus_navigator_set_compass( buf, true, p, false);
+-  }
++  //! die Kalibrierer sind gemeinsame Objekte, es gibt nichts mehr zu uebertragen
++  void sync_compass_calibrators( void) {}
+ private:
+   //! Kein static: .bss ist fuer Tasks per MPU gesperrt (nur common_data/Stack erlaubt)
+   static void cfg( float * c)
+@@ -134,19 +130,8 @@ private:
+   }
+   float3vector body_acceleration;
+   float3vector body_gyro;
+-  //! Der Rust-Zustand (9 KB) liegt in einer statischen Variablen und NICHT im Objekt: organizer_t ist eine lokale Variable des
+-  //! communicator-Tasks mit nur 8 KB Stack (MPU-Region), mit dem Zustand im Objekt loest die erste Initialisierung MemManage aus.
+-  static uint8_t * storage( void)
+-  {
+-    alignas(8) static uint8_t b[LARUS_NAVIGATOR_SIZE];
+-    return b;
+-  }
+-#ifdef LARUS_RS_SIMBIG
+-  alignas(8) uint8_t buf_member[LARUS_NAVIGATOR_SIZE];  // Simulator-Variante: Zustand im Objekt (auf dem Task-Stack)
+-  uint8_t * const buf = buf_member;
+-#else
+-  uint8_t * const buf = storage();
+-#endif
++  //! Rust-Zustand (3808 Byte) im Objekt, also im Organizer auf dem Task-Stack; die Kalibrierer liegen ausserhalb (mag_calc-Region)
++  alignas(8) uint8_t buf[LARUS_NAVIGATOR_SIZE];
+ };
+ #else
+ //! organizes horizontal navigation, wind observation and variometer
+diff --git a/sw_stm32/lib/rust_bridge/larus_rs.h b/sw_stm32/lib/rust_bridge/larus_rs.h
+index d25e6b1..05820f3 100644
+--- a/sw_stm32/lib/rust_bridge/larus_rs.h
++++ b/sw_stm32/lib/rust_bridge/larus_rs.h
+@@ -42,7 +42,8 @@ float larus_variometer_get_filtered_gnss_altitude(const void *v);
+ float larus_variometer_get_effective_vertical_acceleration(const void *v);
+ float larus_variometer_get_active_vario(const void *v);
+ 
+-#define LARUS_NAVIGATOR_SIZE 9152
++#define LARUS_NAVIGATOR_SIZE 3808
++#define LARUS_CALIBRATOR_SIZE 2680
+ struct larus_nav_t;
+ void  larus_navigator_init(void *n, const float *cfg9);
+ void  larus_navigator_tune(void *n, const float *cfg9);
+@@ -70,6 +71,19 @@ void  larus_navigator_update_pressure(void *n, float p);
+ void  larus_navigator_update_pitot(void *n, float p);
+ void  larus_navigator_set_compass(void *n, bool external, const float *p12, bool using_defaults);
+ void  larus_navigator_report(const void *n, float *out36);
++void  larus_navigator_set_calibrators(void *n, void *a, void *b);
++uint32_t larus_navigator_take_calc_requests(void *n, uint32_t which);
++void  larus_cal_init(void *c, bool external);
++void  larus_cal_start_learning(void *c);
++void  larus_cal_set_parameters(void *c, const float *p12, bool defaults);
++const float *larus_cal_get_parameters(const void *c);
++bool  larus_cal_is_measured(const void *c);
++bool  larus_cal_available(const void *c);
++bool  larus_cal_calculate(void *c, void *tmp);
++void  larus_cal_calibrate(const void *c, const float *in3, float *out3);
++bool  larus_cal_learn(void *c, const float *obs3, const float *exp3, float heading, bool right, float margin, float dist);
++bool  larus_cal_is_plausible(const float *p12, float unit);
++void  larus_cal_rotate_parameters(float *p12, const float *rot9);
+ #ifdef __cplusplus
+ }
+ #endif

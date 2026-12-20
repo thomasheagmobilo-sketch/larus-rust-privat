@@ -1,0 +1,15 @@
+[package]
+name = "larus_esp_min"
+version = "0.1.0"
+edition = "2021"
+[dependencies]
+esp-idf-svc = { version = "0.52", features = ["binstart", "std", "experimental"] }
+log = "0.4"
+anyhow = "1"
+[build-dependencies]
+embuild = "0.33"
+[profile.release]
+opt-level = "s"
+lto = "fat"
+codegen-units = 1
+panic = "abort"

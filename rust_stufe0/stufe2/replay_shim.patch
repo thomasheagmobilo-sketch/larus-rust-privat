@@ -1,0 +1,38 @@
+diff --git a/sw_stm32/Communication/communicator.cpp b/sw_stm32/Communication/communicator.cpp
+index 7c0ffed..c529bf3 100644
+--- a/sw_stm32/Communication/communicator.cpp
++++ b/sw_stm32/Communication/communicator.cpp
+@@ -119,6 +119,17 @@ static ROM TaskParameters_t usart_3_task_param =
+ 
+ uint64_t getTime_usec(void);
+ 
++#ifdef LARUS_REPLAY
++// Simulator-Wiedergabe: leere Funktionen, an denen Renode Eingaben aufzeichnet bzw. je Zyklus einspeist
++extern "C" __attribute__((noinline, used)) void larus_replay_init( void) { __asm volatile(""); }
++extern "C" __attribute__((noinline, used)) void larus_replay_cycle( void) { __asm volatile(""); }
++#define REPLAY_INIT() larus_replay_init()
++#define REPLAY_CYCLE() larus_replay_cycle()
++#else
++#define REPLAY_INIT()
++#define REPLAY_CYCLE()
++#endif
++
+ void
+ communicator_runnable (void*)
+ {
+@@ -184,6 +195,7 @@ communicator_runnable (void*)
+   // now we can switch to our original priority
+   communicator_task.set_priority ( COMMUNICATOR_PRIORITY); // lift priority
+ 
++  REPLAY_INIT();
+   organizer.initialize_after_first_measurement (coordinates, observations);
+ 
+   NMEA_task.resume ();
+@@ -202,6 +214,7 @@ communicator_runnable (void*)
+   while (true)
+     {
+       notify_take (true); // wait for synchronization by IMU @ 100 Hz
++      REPLAY_CYCLE();
+ 
+       if ( GNSS_new_data_ready.test_and_reset()) // triggered after 75ms or 100ms, GNSS-dependent
+ 	{

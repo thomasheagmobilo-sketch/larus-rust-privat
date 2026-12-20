@@ -1,0 +1,13 @@
+acc0   C++ bf000000      -0.500000   Rust bf000000      -0.500000  gleich
+acc1   C++ bf333333      -0.700000   Rust bf333333      -0.700000  gleich
+acc2   C++ c11b3333      -9.700000   Rust c11b3333      -9.700000  gleich
+gyr0   C++ bc23d70a      -0.010000   Rust bc23d70a      -0.010000  gleich
+gyr1   C++ bca3d70a      -0.020000   Rust bca3d70a      -0.020000  gleich
+gyr2   C++ bcf5c28f      -0.030000   Rust bcf5c28f      -0.030000  gleich
+mag0   C++ be747bf0      -0.238754   Rust be747bf0      -0.238754  gleich
+mag1   C++ bebc3c7d      -0.367649   Rust bebc3c7d      -0.367649  gleich
+mag2   C++ 3f66175e       0.898794   Rust 3f66175e       0.898794  gleich
+pitot  C++ 43ac8f90     345.121582   Rust 43ac8f90     345.121582  gleich
+p_stat C++ 47ab3300   87654.000000   Rust 47ab3300   87654.000000  gleich
+T      C++ 41000000       8.000000   Rust 41000000       8.000000  gleich
+U      C++ 413ffe33      11.999560   Rust 413ffe33      11.999560  gleich

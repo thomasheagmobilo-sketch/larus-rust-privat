@@ -1,0 +1,34 @@
+pub const POLL_INTERVAL_MS: u32 = 10;|||pub const POLL_INTERVAL_MS: u32 = 11;
+pub const LINK_RETRY_MS: u32 = 1000;|||pub const LINK_RETRY_MS: u32 = 900;
+pub const SEND_QUEUE: usize = 160;|||pub const SEND_QUEUE: usize = 159;
+pub const LINE_MAX: usize = 32;|||pub const LINE_MAX: usize = 31;
+pub const REPLY_RESERVE: usize = 512;|||pub const REPLY_RESERVE: usize = 500;
+pub const STALL_TIMEOUT_MS: u32 = 5000;|||pub const STALL_TIMEOUT_MS: u32 = 4000;
+let limit = if is_reply { OUT_BUFFER } else { OUT_BUFFER - REPLY_RESERVE };|||let limit = if is_reply { OUT_BUFFER } else { OUT_BUFFER };
+if c.out.len() + data.len() > limit {|||if c.out.len() + data.len() >= limit {
+if is_reply { Self::drop_client(c, n, "output buffer full"); }|||
+if c.out.is_empty() { c.last_progress_ms = now; }|||
+c.out.drain(..sent); c.last_progress_ms = now;|||c.out.drain(..sent);
+Err(SendErr::Again) => { if now.wrapping_sub(c.last_progress_ms) >= STALL_TIMEOUT_MS {|||Err(SendErr::Again) => { if now.wrapping_sub(c.last_progress_ms) > STALL_TIMEOUT_MS {
+Err(SendErr::Other) => Self::drop_client(c, n, "send error"),|||Err(SendErr::Other) => {}
+|| self.count >= SEND_QUEUE ||| self.count > SEND_QUEUE |
+if !c.open || c.listen_only|||if !c.open
+b"z\r"|||b"\r"
+length == 2 && line[1] == b'8'|||length >= 2 && line[1] == b'8'
+c.listen_only = line[0] == b'L';|||c.listen_only = line[0] == b'O';
+c.timestamps = length == 2 && line[1] == b'1';|||c.timestamps = length >= 2 && line[1] == b'1';
+b"V0101\r"|||b"V0100\r"
+let mut budget = 4096u32;|||let mut budget = 4095u32;
+if c == b'\n' { continue; }|||if c == b'\n' { c = b'\r'; }
+if cl.line_len < LINE_MAX {|||if cl.line_len <= LINE_MAX {
+c.line_len = 0; c.overlong = false; c.open = false; c.listen_only = false; c.timestamps = false;|||c.line_len = 0; c.overlong = false; c.open = false;
+if let Some(h) = n.accept() { n.stop(h); }|||
+if !self.clients[i].connected(n) || !self.clients[i].open { continue; }|||if !self.clients[i].connected(n) { continue; }
+let mut to_send = self.count.min(CAN_MAX_SEND);|||let mut to_send = self.count.min(CAN_MAX_SEND - 1);
+if self.send_hold { to_send = 0; }|||
+response.rejected as usize <= to_send|||response.rejected as usize < to_send
+self.send_hold_until_ms = link.hal.millis().wrapping_add(POLL_INTERVAL_MS);|||self.send_hold_until_ms = link.hal.millis();
+if peer && self.clients[i].out.is_empty() && self.clients[i].available(n) == 0|||if peer && self.clients[i].out.is_empty()
+if (now.wrapping_sub(self.link_retry_at_ms) as i32) < 0 { self.count = 0; return; }|||if (now.wrapping_sub(self.link_retry_at_ms) as i32) < 0 { return; }
+if self.count == 0 { return; }|||
+now.wrapping_sub(self.last_exchange_ms) >= POLL_INTERVAL_MS|||now.wrapping_sub(self.last_exchange_ms) > POLL_INTERVAL_MS

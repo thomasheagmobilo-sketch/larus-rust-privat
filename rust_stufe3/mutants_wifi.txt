@@ -1,0 +1,21 @@
+STA_CONNECT_TIMEOUT_MS: u32 = 15000|||STA_CONNECT_TIMEOUT_MS: u32 = 15001
+STA_RETRY_CONNECT_TIMEOUT_MS: u32 = 8000|||STA_RETRY_CONNECT_TIMEOUT_MS: u32 = 7999
+STA_RETRY_INTERVAL_MS: u32 = 60 * 1000|||STA_RETRY_INTERVAL_MS: u32 = 61 * 1000
+STA_LOST_GRACE_MS: u32 = 10000|||STA_LOST_GRACE_MS: u32 = 9000
+AP_IDLE_TO_BLUETOOTH_MS: u32 = 5 * 60 * 1000|||AP_IDLE_TO_BLUETOOTH_MS: u32 = 4 * 60 * 1000
+p.delay_ms(200);|||p.delay_ms(100);
+p.set_tx_power(TxPower::Dbm13);|||p.set_tx_power(TxPower::Dbm19_5);
+if self.retry_in_progress || self.always_on { return; }|||if self.retry_in_progress { return; }
+p.soft_ap_disconnect(true);\n        p.disconnect(true);|||p.disconnect(true);\n        p.soft_ap_disconnect(true);
+if p.station_num() > 0 {\n            self.ap_idle_since = now;|||if p.station_num() > 1 {\n            self.ap_idle_since = now;
+now.wrapping_sub(self.sta_lost_since) >= STA_LOST_GRACE_MS|||now.wrapping_sub(self.sta_lost_since) > STA_LOST_GRACE_MS
+if self.sta_ssid.is_empty() { return; }\n        if self.retry_in_progress {|||if self.retry_in_progress {
+self.last_retry = now;\n                    p.disconnect(false);\n                    p.radio_mode(RadioMode::Ap);\n                    return;|||p.disconnect(false);\n                    p.radio_mode(RadioMode::Ap);\n                    return;
+self.ap_idle_since = idle;\n        }\n    }|||}\n    }
+p.radio_mode(RadioMode::ApSta);\n            p.begin(|||p.radio_mode(RadioMode::Sta);\n            p.begin(
+self.ap_idle_since = p.millis();\n        true|||true
+let stored = p.nvs_put_bool(NVS_KEY_ALWAYS_ON, enabled) > 0;|||let stored = p.nvs_put_bool(NVS_KEY_ALWAYS_ON, !enabled) > 0;
+p.nvs_put_string(NVS_KEY_PASSWORD, password);|||p.nvs_put_string(NVS_KEY_PASSWORD, ssid);
+let host: String = self.ap_ssid.iter().take(SSID_BUF - 1).map(|&c| if c == b'_' { '-' } else { c as char }).collect();|||let host: String = self.ap_ssid.iter().take(SSID_BUF - 1).map(|&c| c as char).collect();
+if !p.ap_netif_impl() { return; }|||
+p.set_tx_power(TxPower::Dbm19_5);\n            self.restart_mdns(p);\n        } else {|||self.restart_mdns(p);\n        } else {
