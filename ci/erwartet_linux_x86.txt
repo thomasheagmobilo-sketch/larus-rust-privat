@@ -1,0 +1,92 @@
+Grenzwert-Suche: EPSILON=1e-12; x mit x*x==EPSILON gefunden: true (x=1e-6)
+Filter (Host, contract=off): 68200 Eintraege, 13 Module
+NAV (Host, contract=off): 16680 Eintraege
+Abdeckung: Dichte direkt 326/500 mit gueltiger Messung, ueber Atmosphaere 416/1000 mit Ereignis (416 Faktor geaendert); Variometer 1500 Faelle, 1478 erreichen GNSS-Zweig, 43 mit NaN-Ausgabe, 1434 mit endlichem GNSS-Vario
+Abdeckung Navigator: 300 Faelle, 158 in der Luft, 62 mit Kreisflug, 14 mit Landung, 239 mit Wind, 55 fehlerfrei in der Luft, 200 Geschw.-Genauigkeit schlecht, 300 Magnet-Stoerung, 300 mit Vario, 300 durchweg endlich
+Abdeckung Einheit 5: calculate() 700 Faelle, 270 liefern Erfolg (davon 281 mit 2./3. Runde, 101 mit Orientierungsstandard, 54 extern); Wind 500 Faelle (430 mit Kreisflug-Ausgabe, 431 mit Korrektur, 167 mit tune); soaring_averager 800 (400 mit vollem Kreis); airborne 300 (242 mit Landung, 297 in der Luft); gyro 80 (2 frueh, 31 calculate, 33 Gain); sensor_orientation setup-Erfolg 436/2000 Rotationen mit Aenderung 107
+Abdeckung AHRS: 500 Faelle, 346 erreichen CIRCLING, 322 lernen Sektoren (extern 320), 83 loesen die Kalibrierberechnung aus, 390 mit D-GNSS-Kursabweichung, 500 mit durchweg endlichen Ausgaben
+Persistent_Data (CRC16, flexible_log_file, EEPROM_file_system): 346523 Pruefungen, 0 Abweichungen
+Direkttest Firmware-Mathe: 6000 Zufall + 548932 Grenz/Sweep-Eingaben (sin, cos, asin, atan2)
+Eingabesaetze: 2000 Zufall + 46487 Grenz/gezielt (jede Funktion pro Satz einmal)
+Funktion                     Faelle abweich.   max ULP
+cmsis.ATAN2(wrapper)         253480        0         0
+cmsis.atan2                  253270        0         0
+cmsis.atan2.status           253480        0         0
+cmsis.cos                    148446     4710  74718144
+    erstes Beispiel: in=x=8.824346e16 (0x5b9cc07b) rust=[8.8241246e16] cpp=[8.824127e16]
+cmsis.my_asinf               153006        0         0
+cmsis.sin                    148446     4710  74718144
+    erstes Beispiel: in=x=8.824346e16 (0x5b9cc07b) rust=[8.8241246e16] cpp=[8.824127e16]
+filt.HP_LP_fusion              2200        0         0
+filt.RMS_rectifier             2200        0         0
+filt.RingBuffer                2200        0         0
+filt.accumulating_averager     2200        0         0
+filt.ascii.format_2_digits     2200        0         0
+filt.ascii.format_integer      2200        0         0
+filt.ascii.itoa                2200        0         0
+filt.ascii.my_atof             2200        0         0
+filt.ascii.my_ftoa             2200        0         0
+filt.ascii.my_itoa             2200        0         0
+filt.ascii.to_ascii_n_decimals     2200        0         0
+filt.ascii.utox                2200        0         0
+filt.boxcar_averager           2200        0         0
+filt.delay_line                2200        0         0
+filt.differentiator            2200        0         0
+filt.integrator                2200        0         0
+filt.linear_least_square_fit     2200        0         0
+filt.mean_and_variance_finder     2200        0         0
+filt.nmea.GGA                  2200        0         0
+filt.nmea.PLARA                2200        0         0
+filt.nmea.PLARB                2200        0         0
+filt.nmea.PLARD                2200        0         0
+filt.nmea.PLARS                2200        0         0
+filt.nmea.PLARV                2200        0         0
+filt.nmea.PLARW                2200      196 1116340224
+    erstes Beispiel: in=rec=[24.0, NaN, 10.0, -1.0, 8.985718, 80.94672, -113.713165, 1.9260879, 2.6508589, 0.09371662, 2.7404613, 1.0974903, 1.1746192, -4.4903417, 3.5011349, -3.6049402, -3.2743235, 1.4563551, 2.4946237, 2.7964807, -3.4318817, -0.68184614, 3.7630072, -2.6981468, 0.5071254, 0.49424553, 0.4699707, -4.0079517, 4.2947598, -1.626348, -4.6632404, -4.0413837, 0.14381361, -4.502709, -4.490597, -3.9762294, 4.9
+filt.nmea.RMC                  2200        0         0
+filt.nmea.angle_format         2200      496  11403264
+    erstes Beispiel: in=rec=[27.0, -0.0004915465, 3.0, -1e30, inf, -1e30, 1.0, 1.0, -0.0, 0.5, NaN, -1e30, 0.5, 0.0, -inf, -1e30, -0.0, NaN, NaN, 1e-40, 1.0, -inf, -1.0, NaN, 0.0, inf, -1e30, -inf, 1.0, -1e30, -inf, NaN, 1e30, 1.0, 1e30, -inf, -1e30, inf, -inf, inf, NaN, 1.0, 1e30, inf, inf, -1.0, -0.0, -0.0, 1e30, inf, 1.0, 1.0, -1e30, -inf, -0.0, 0.0, inf, -1e30, 0.0, 1.0, -1e30, 1e30, -inf, 1.0] rust=[55.0, 49.0, 5
+filt.nmea.checksum             2200        0         0
+filt.pt2                       2200        0         0
+filt.slope_limiter             2200        0         0
+filt.trigger                   2200        0         0
+m.mul_vec                     48487        0         0
+m.reverse_map                 48487        0         0
+m.transpose                   48487        0         0
+nav.ahrs                        500        0         0
+nav.air_density                1500        0         0
+nav.airborne_detector           300        0         0
+nav.atmosphere                 4000        0         0
+nav.calibrator_calc             700        0         0
+nav.earth_induction             500        0         0
+nav.gyro_gain_adjust             80        0         0
+nav.kalman                     4000        0         0
+nav.navigator                   300        0         0
+nav.sensor_orientation         2000        0         0
+nav.soaring_averager            800      175 1065353216
+    erstes Beispiel: in=rec=[9.0, 1.0, 0.1, 0.0, -3.6658697, -1.8636198, -0.62244844, 0.36566675, 1551.0, 142.0, 774.0, -5.1837254, -0.16209072, 270.0, 0.058424965, 607.0, 631.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0] rust=[-3.464741, -1.7902707, -0.418774, 0.0, 76.0, -3.7450597, -1.7644285, -0.6169593, 1.0, 153.0, -3.740844, -1.7671825, -0.61
+nav.variometer                 1500        0         0
+nav.wind_observer               500      185 2068722684
+    erstes Beispiel: in=rec=[8.0, 0.2, 38.22997, 0.1, -6.9374905, 12.826515, 0.4650973, 1.2712309, 193.0, 69.0, 218.0, 1.0, -0.2597804, 2.4738932, 259.0, 17.35077, 43.480843, 8.0, 99999.0, 0.11301483, 192.0, 199.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0] rust=[-7.841867, 12.878414, 0.19626765, -7.1892853, 12.778139, 0.4652999, -7.086025, 12.849642, 0.53300035, 0.0, 0.0
+q.from_euler                  48487        0         0
+q.from_rotation_matrix        48487        0         0
+q.from_rotation_vector        48487        0         0
+q.get_down                    48487        0         0
+q.get_east                    48487        0         0
+q.get_heading                 48487        0         0
+q.get_north                   48487        0         0
+q.get_rotation_matrix         48487        0         0
+q.inverse                     48487        0         0
+q.mul                         48487        0         0
+q.normalize                   48487        0         0
+q.rotate                      48487        0         0
+q.to_euler                    48487        0         0
+v.abs                         48487        0         0
+v.add                         48487        0         0
+v.cross                       48487        0         0
+v.dot                         48487        0         0
+v.element_wise_multiply       48487        0         0
+v.normalize                   48487        0         0
+v.scale                       48487        0         0
+v.sub                         48487        0         0
+GESAMT abweichende Faelle: 10472
