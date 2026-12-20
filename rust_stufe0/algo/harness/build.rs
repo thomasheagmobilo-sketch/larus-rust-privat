@@ -17,7 +17,6 @@ fn main() {
         cpp.include("cpp/cmsis_cpp_shim")
             .include("cpp/cmsis_c_shim")
             .include(format!("{sw}/Math_functions"))
-            .include(format!("{sw}/lib/ARM_math"))
             .include(format!("{sw}/lib/tests/stubs"))
             .file("cpp/ref.cpp")
             .file("cpp/filters_ref.cpp")
@@ -59,6 +58,7 @@ fn main() {
             .opt_level(2)
             .include("cpp/cmsis_c_shim")
             .include(format!("{sw}/Math_functions"))
+            .include(format!("{sw}/lib/ARM_math"))
             .include(format!("{sw}/lib/tests/stubs"))
             .warnings(false);
         for f in ["arm_sin_f32", "arm_cos_f32", "arm_atan2_f32", "arm_common_tables", "arm_mat_trans_f32", "arm_mat_mult_f32", "arm_mat_inverse_f32"] {
