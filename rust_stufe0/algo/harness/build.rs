@@ -17,6 +17,7 @@ fn main() {
         cpp.include("cpp/cmsis_cpp_shim")
             .include("cpp/cmsis_c_shim")
             .include(format!("{sw}/Math_functions"))
+            .include(format!("{sw}/lib/ARM_math"))
             .include(format!("{sw}/lib/tests/stubs"))
             .file("cpp/ref.cpp")
             .file("cpp/filters_ref.cpp")
