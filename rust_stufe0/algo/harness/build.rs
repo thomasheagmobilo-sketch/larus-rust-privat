@@ -1,5 +1,5 @@
 fn main() {
-    let sw_s = std::env::var("LARUS_SW").unwrap_or_else(|_| "/Volumes/Arbeit/bau/larus/larus-fixes/sw_sensor/sw_stm32".into());
+    let sw_s = std::env::var("LARUS_SW").unwrap_or_else(|_| "<BAU>/larus/larus-fixes/sw_sensor/sw_stm32".into());
     let sw = sw_s.as_str();
     println!("cargo:rerun-if-changed=cpp");
     let cmsis = std::env::var("CARGO_FEATURE_CMSIS").is_ok();

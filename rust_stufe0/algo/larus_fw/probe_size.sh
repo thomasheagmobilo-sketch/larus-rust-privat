@@ -1,7 +1,7 @@
 #!/bin/zsh
 # Groesse des von den larus_*-Exporten erreichbaren Rust-Codes (gc-sections), gemessen im Endlink mit Newlib/libgcc der Firmware.
 # Aufruf: zsh larus_fw/probe_size.sh target/larus_rs_full.o   (Ausgabe: Rust-Symbole in Bytes)
-export PATH=/Volumes/Arbeit/bau/larus/tc/arm-gnu-toolchain-14.3.rel1-darwin-arm64-arm-none-eabi/bin:$PATH
+export PATH=${LARUS_BAU:-.}/larus/tc/arm-gnu-toolchain-14.3.rel1-darwin-arm64-arm-none-eabi/bin:$PATH
 O=$1
 cat > /tmp/probe_stub.c <<'C'
 float arm_sin_f32(float x){ return x; }

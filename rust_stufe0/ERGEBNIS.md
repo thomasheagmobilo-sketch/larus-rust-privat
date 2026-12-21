@@ -2,7 +2,7 @@
 
 Alles auf dem Mac gebaut (nice, cargo -j 2). Nichts auf dem Pi, nichts gepostet/gepusht.
 GPL-3: `larus_algo` ist eine Bearbeitung von Klaus Schaefers Code (GPL-3.0-or-later), nur lokal.
-Ordner: `/Volumes/Arbeit/bau/larus/rust_stufe0/` (`fw/` = Firmware-Skelett, `algo/` = Crate + Prüfstand).
+Ordner: `<BAU>/larus/rust_stufe0/` (`fw/` = Firmware-Skelett, `algo/` = Crate + Prüfstand).
 
 ## 1. Stufe 0: Passt Rust in 384 KB Flash?
 
@@ -363,11 +363,11 @@ Pruefstand: Host (C++-Originaldateien, 0 Abweichungen), Geraete-Orakel O0/O3 im 
 3. Flash-Budget messen: `staticlib` nach `-Os`/LTO verlinken, `arm-none-eabi-size` vor/nach (Stufe 0: Plattform +38 KB; hier kommt der NAV-Code dazu; noch nicht gemessen).
 4. `organizer` portieren (hinter einem `Trait` fuer EEPROM/`system_state`/Kommandos), danach die Wiedergabe ueber den Organizer statt des Minimaltreibers - dann ist ein Vergleich gegen die Log-Ausgaben der echten Firmware (Abschnitt 13.2, letzter Absatz) belastbar (Konfiguration, Kalibrierung, Druck-Offset aus `configuration.lrsx`).
 5. Hardware-Probe (ein echter Chip), SDIO/CAN/USB aus Stufe 0 getestet, bevor irgendetwas ausgeliefert wird.
-Entscheidungen fuer Thomas/Klaus: keine offene Frage mehr zu FMA (NAV ist -O0, siehe 11.1); offen bleibt nur, ob Stufe 2 den Organizer vor oder nach dem ersten Mischbetrieb bekommt.
+Entscheidungen fuer Nutzer/Klaus: keine offene Frage mehr zu FMA (NAV ist -O0, siehe 11.1); offen bleibt nur, ob Stufe 2 den Organizer vor oder nach dem ersten Mischbetrieb bekommt.
 
 ## 17. Stufe 2 (18.12.): Mischbetrieb - powf exakt, `larus_algo` als Staticlib, Flash-Budget, Renode
 Alles auf dem Mac, nichts auf dem Pi, nichts gepostet/gepusht, `nice`, `cargo -j 2`, immer nur ein Renode-Lauf. Das Original-Repo `larus-fixes` blieb unveraendert; die Firmware wurde in einer Kopie
-(`/Volumes/Arbeit/bau/larus/stufe2_kopie`, eigenes lokales Git, 2 Commits) veraendert, der Simulator in `/Volumes/Arbeit/bau/renode_sim/larus_s2` (Kopie von `renode_sim/larus`).
+(`<BAU>/larus/stufe2_kopie`, eigenes lokales Git, 2 Commits) veraendert, der Simulator in `<BAU>/renode_sim/larus_s2` (Kopie von `renode_sim/larus`).
 Skripte/Ergebnisse dieser Stufe: `rust_stufe0/stufe2/` (`mixbuild.sh`, `run_s2.sh`, `run_beide.sh`, `nmea_cmp*.py`, `firmware_huelle.patch`, `renode/` mit den NMEA-Mitschnitten).
 
 ### 17.1 `powf` exakt (Abschnitt 12 erledigt)
@@ -455,7 +455,7 @@ Einordnung (ehrlich): Der Atmosphaere+Vario-Mix ist im Host-Test bitgenau, und t
 Hilfen: `stufe2/real_zu_sim.py`, `stufe2/run_real.sh`, `stufe2/alle2.sh`.
 
 ### 18.5 ESP32 in Rust (Groessenmessung)
-Klassischer ESP32 (Xtensa), esp-idf-svc 0.52, ESP-IDF v5.4.2, Toolchain nur unter `/Volumes/Arbeit/bau/larus/rust_esp` (4,1 GB Werkzeuge + 2,4 GB home). Minimalimage: WLAN (AP+STA), HTTP-Server mit "/" und "/status", Bluetooth-Classic SPP, opt-level s, LTO fat. Ergebnis (`esptool elf2image`): **App 1.524.656 B** gegen Arduino-Basis `wlan_link.ino.bin` 1.886.096 B (-361.440 B, -19 %). ELF: text 1.273.719, data 262.512, bss 45.361. Grenzen: nur Groesse, nie auf Hardware gestartet, kein Larus-Protokoll darin, Einstellungen (Bluedroid, Partition) nicht mit der Arduino-Konfiguration abgeglichen. Dateien: `esp_min/`.
+Klassischer ESP32 (Xtensa), esp-idf-svc 0.52, ESP-IDF v5.4.2, Toolchain nur unter `<BAU>/larus/rust_esp` (4,1 GB Werkzeuge + 2,4 GB home). Minimalimage: WLAN (AP+STA), HTTP-Server mit "/" und "/status", Bluetooth-Classic SPP, opt-level s, LTO fat. Ergebnis (`esptool elf2image`): **App 1.524.656 B** gegen Arduino-Basis `wlan_link.ino.bin` 1.886.096 B (-361.440 B, -19 %). ELF: text 1.273.719, data 262.512, bss 45.361. Grenzen: nur Groesse, nie auf Hardware gestartet, kein Larus-Protokoll darin, Einstellungen (Bluedroid, Partition) nicht mit der Arduino-Konfiguration abgeglichen. Dateien: `esp_min/`.
 
 ### 18.6 Offen
 Navigator ohne doppelte Kalibrierer und mit In-Place-Init (Abschnitt 18.3), danach Lauf mit echten Stack-/RAM-Grenzen; Vergleich mit identischem -O0; zeitneutrale Simulator-Einspeisung; `calculate()` des Kalibrierers portieren und Mutanten M1/M7/M9 toeten.
@@ -529,7 +529,7 @@ Ausgaben sind nicht trivial (TAS 0-33,5; Vario -2,2..8,9; Wind n -65,8..32,9; fl
 Wiedergabe je Zyklus-Index; zeitgesteuerte Tasks (MAG_CALC) bleiben asynchron (hier identisch). Speicher-Wettlaeufe zwischen Schleifenanfang und Druck-/MTi-Tasks moeglich, nicht beobachtet. Verglichen wird nur der Zustandsvektor, nicht Kalibrierparameter oder NMEA. Nur Kreisflug synthetisch; F9P nur mit Wellenflug. X20D und F9P_F9H nicht geprueft.
 
 ### 20.6 Dateien
-`stufe2/replay_shim.patch`, `replay.py`, `probe_cal.py`, `svcmp.py`, `run_rp.sh`, `gesamt_rp.resc`, `lauf_rp.sh`, `alle8..alle13.sh`, `gnss_feed.py` (Debugausgabe). Quelle der Simulatorlaeufe: `/Volumes/Arbeit/bau/renode_sim/larus_s2/laeufe`.
+`stufe2/replay_shim.patch`, `replay.py`, `probe_cal.py`, `svcmp.py`, `run_rp.sh`, `gesamt_rp.resc`, `lauf_rp.sh`, `alle8..alle13.sh`, `gnss_feed.py` (Debugausgabe). Quelle der Simulatorlaeufe: `<BAU>/renode_sim/larus_s2/laeufe`.
 
 ## 21. D-GNSS-Abweichung (aufgeklaert) und Communicator-Stack (Stufe 2e)
 

@@ -2,8 +2,8 @@ target/
 out/
 *.log
 *.bin
+*.img
 .DS_Store
 venv/
 build/
-fw4/
-replay/
+__pycache__/

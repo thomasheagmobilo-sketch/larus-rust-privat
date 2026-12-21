@@ -1,11 +1,11 @@
 using sysbus
 mach create "larus_rs"
-machine LoadPlatformDescription @/Volumes/Arbeit/bau/renode_sim/larus/stm32f4_168.repl
-machine LoadPlatformDescription @/Volumes/Arbeit/bau/renode_sim/larus/larus_ergaenzung.repl
-sysbus LoadELF @/Volumes/Arbeit/bau/larus/rust_stufe4/fw4/target/thumbv7em-none-eabihf/release/fw4
+machine LoadPlatformDescription @<BAU>/renode_sim/larus/stm32f4_168.repl
+machine LoadPlatformDescription @<BAU>/renode_sim/larus/larus_ergaenzung.repl
+sysbus LoadELF @<BAU>/larus/rust_stufe4/fw4/target/thumbv7em-none-eabihf/release/fw4
 logLevel 3
-include @/Volumes/Arbeit/bau/renode_sim/larus/sensoren/sensoren.resc
-sysbus.usart6 CreateFileBackend @/Volumes/Arbeit/bau/larus/rust_stufe4/sim/usart6.txt true
+include @<BAU>/renode_sim/larus/sensoren/sensoren.resc
+sysbus.usart6 CreateFileBackend @<BAU>/larus/rust_stufe4/sim/usart6.txt true
 emulation RunFor "00:00:03"
 echo "--- fertig"
 quit

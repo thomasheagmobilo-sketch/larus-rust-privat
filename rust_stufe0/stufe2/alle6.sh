@@ -1,5 +1,5 @@
 #!/bin/zsh
-cd /Volumes/Arbeit/bau/renode_sim/larus_s2
+cd ${LARUS_BAU:-.}/renode_sim/larus_s2
 while [[ ! -f laeufe/alle5.fertig ]]; do sleep 10; done
 D=$PWD/firmware; RS=fluege_sensor/real_welle_sensoren
 zsh ./run_gen.sh R_cppO0 $D/cppO0.elf 150 $RS.csv gnss/fluege/real_welle.csv

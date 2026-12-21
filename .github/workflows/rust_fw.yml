@@ -1,0 +1,94 @@
+name: Rust-Firmware fw4 (Bau, Host-Vergleiche, Renode)
+
+# Hoechstens 3 Jobs hier + 1 Job "basis" des Pruefstands = 4 gleichzeitig.
+on:
+  push:
+    branches: [main]
+    paths: ["rust_stufe4/**", "rust_stufe0/algo/larus_algo/**", "ref/**", ".github/workflows/rust_fw.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: rust-fw-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  bau:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Werkzeuge
+        run: |
+          rustup target add thumbv7em-none-eabihf
+          curl -fsSL -o "$RUNNER_TEMP/arm.tar.xz" https://developer.arm.com/-/media/Files/downloads/gnu/14.3.rel1/binrel/arm-gnu-toolchain-14.3.rel1-x86_64-arm-none-eabi.tar.xz
+          tar xf "$RUNNER_TEMP/arm.tar.xz" -C "$RUNNER_TEMP"
+          echo "$RUNNER_TEMP/arm-gnu-toolchain-14.3.rel1-x86_64-arm-none-eabi/bin" >> "$GITHUB_PATH"
+          sudo apt-get update -qq; sudo apt-get install -y -qq zsh clang
+      - name: fw4 bauen und Flash messen
+        run: rust_stufe4/ci/build.sh
+      - name: Host-Differenzpruefungen (CAN, ini, EEPROM, Update)
+        working-directory: rust_stufe4
+        run: |
+          F=0
+          cargo build -j 4 --release -q -p host
+          zsh ref/build.sh || F=1
+          for s in can ini eeprom update; do
+            echo "== $s"
+            zsh ref/vergleich_$s.sh > out/diff_$s.txt 2>&1 || { echo "FEHLER $s"; F=1; }
+            tail -15 out/diff_$s.txt
+          done
+          exit $F
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: fw4-elf
+          path: rust_stufe4/out/
+
+  renode:
+    needs: bau
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      max-parallel: 2
+      fail-fast: false
+      matrix:
+        gruppe: ["can nmea cfg log gesamt crash", "zyklus"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: thomasheagmobilo-sketch/larus-sim-privat
+          path: sim_plattform
+      - uses: actions/download-artifact@v4
+        with:
+          name: fw4-elf
+          path: rust_stufe4/out
+      - name: Werkzeuge
+        run: |
+          sudo apt-get update -qq; sudo apt-get install -y -qq mtools
+          curl -fsSL -o "$RUNNER_TEMP/arm.tar.xz" https://developer.arm.com/-/media/Files/downloads/gnu/14.3.rel1/binrel/arm-gnu-toolchain-14.3.rel1-x86_64-arm-none-eabi.tar.xz
+          tar xf "$RUNNER_TEMP/arm.tar.xz" -C "$RUNNER_TEMP"
+          echo "$RUNNER_TEMP/arm-gnu-toolchain-14.3.rel1-x86_64-arm-none-eabi/bin" >> "$GITHUB_PATH"
+          curl -fsSL -o "$RUNNER_TEMP/renode.tgz" https://github.com/renode/renode/releases/download/v1.17.1/renode-1.17.1.linux-portable.tar.gz
+          mkdir -p "$RUNNER_TEMP/renode"; tar xzf "$RUNNER_TEMP/renode.tgz" -C "$RUNNER_TEMP/renode" --strip-components=1
+          (cd sim_plattform && bash ci/pfade.sh)
+      - name: Renode-Laeufe
+        working-directory: rust_stufe4
+        run: |
+          export SIM=$GITHUB_WORKSPACE/sim_plattform RENODE=$RUNNER_TEMP/renode/renode
+          F=0
+          for t in ${{ matrix.gruppe }}; do echo "== $t"; bash ci/renode.sh $t > out/ergebnis_$t.txt 2>&1 || F=1; cat out/ergebnis_$t.txt; done
+          exit $F
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: renode-${{ strategy.job-index }}
+          path: |
+            rust_stufe4/out/*.txt
+            rust_stufe4/out/*.log
+            rust_stufe4/out/*.werte
+          retention-days: 14

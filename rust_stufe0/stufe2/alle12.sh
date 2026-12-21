@@ -1,5 +1,5 @@
 #!/bin/zsh
-cd /Volumes/Arbeit/bau/renode_sim/larus_s2
+cd ${LARUS_BAU:-.}/renode_sim/larus_s2
 D=$PWD/firmware; export PROBE_DBG=1
 START=0 zsh ./run_rp.sh F9_cpp2 $D/cppR.elf 30 fluege_sensor/real_welle_sensoren.csv gnss/fluege/real_welle.csv f9p sd/sdkarte_dgnss.img
 export START=280

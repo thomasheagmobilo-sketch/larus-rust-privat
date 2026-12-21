@@ -1,6 +1,6 @@
 #!/bin/zsh
-# Rust-ESP-Umgebung komplett unter /Volumes/Arbeit/bau/larus/rust_esp (HOME umgebogen, nichts im echten Home)
-R=/Volumes/Arbeit/bau/larus/rust_esp
+# Rust-ESP-Umgebung komplett unter ${LARUS_BAU:-.}/larus/rust_esp (HOME umgebogen, nichts im echten Home)
+R=${LARUS_BAU:-.}/larus/rust_esp
 export HOME=$R/home RUSTUP_HOME=$R/home/.rustup CARGO_HOME=$R/home/.cargo
 export PATH=$CARGO_HOME/bin:/opt/homebrew/bin:/usr/bin:/bin
 if [[ ! -x $CARGO_HOME/bin/rustup ]]; then

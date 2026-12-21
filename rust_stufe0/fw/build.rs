@@ -5,8 +5,8 @@ fn main() {
     println!("cargo:rustc-link-search={}", out.display());
     println!("cargo:rerun-if-changed=memory.x");
     println!("cargo:rerun-if-changed=glue.c");
-    let sw = "/Volumes/Arbeit/bau/larus/larus-fixes/sw_sensor/sw_stm32";
-    let tc = "/Volumes/Arbeit/bau/larus/tc/arm-gnu-toolchain-14.3.rel1-darwin-arm64-arm-none-eabi/bin/arm-none-eabi-gcc";
+    let sw = "<BAU>/larus/larus-fixes/sw_sensor/sw_stm32";
+    let tc = "<BAU>/larus/tc/arm-gnu-toolchain-14.3.rel1-darwin-arm64-arm-none-eabi/bin/arm-none-eabi-gcc";
     cc::Build::new()
         .compiler(tc)
         .target("thumbv7em-none-eabihf")

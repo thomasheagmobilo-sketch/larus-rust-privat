@@ -1,10 +1,10 @@
 #!/bin/zsh
 # Update-Format: Rust gegen ORIGINAL pack.py (Image byteweise) und ORIGINAL-Pruefroutinen der C++-Firmware (458 Mutationen)
 cd $(dirname $0)/..
-S=/Volumes/Arbeit/bau/larus/larus-fixes/sw_sensor/sw_stm32
+S=${LARUS_SW:-$PWD/../ref/sw_stm32}
 B=target/release/update_cmp; P=build/pk/sw_stm32; mkdir -p $P/scripts $P/Release build/upd
 cp $S/scripts/pack.py $S/scripts/pack.toml $S/scripts/copy_stm32f407_1m-806.elf $P/scripts/
-cp ${APP_ELF:-/Volumes/Arbeit/bau/renode_sim/larus/firmware/larus.elf} $P/Release/sw_sensor.elf
+cp ${APP_ELF:-${LARUS_BAU:-.}/renode_sim/larus/firmware/larus.elf} $P/Release/sw_sensor.elf
 (cd $P/scripts && ../../../../venv/bin/python pack.py > ../../pack.log)
 SW=$(grep "Software Version" $P/../pack.log | head -1)
 $B pack $P/Release/sw_sensor.elf $P/scripts/copy_stm32f407_1m-806.elf 0.8.2.155 build/upd/rust.bin

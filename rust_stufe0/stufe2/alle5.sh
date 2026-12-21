@@ -1,5 +1,5 @@
 #!/bin/zsh
-cd /Volumes/Arbeit/bau/renode_sim/larus_s2
+cd ${LARUS_BAU:-.}/renode_sim/larus_s2
 D=$PWD/firmware; RS=fluege_sensor/real_welle_sensoren; SS=fluege_sensor/synthetisch_sensoren
 zsh ./run_gen.sh R_cppO0_f9p $D/cppO0.elf 150 $RS.csv gnss/fluege/real_welle.csv f9p sd/sdkarte_dgnss.img
 zsh ./run_gen.sh R_navO0_f9p $D/navO0.elf 150 $RS.csv gnss/fluege/real_welle.csv f9p sd/sdkarte_dgnss.img

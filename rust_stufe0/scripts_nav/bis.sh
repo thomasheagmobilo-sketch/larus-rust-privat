@@ -1,5 +1,5 @@
 export PATH=/opt/homebrew/bin:$HOME/.cargo/bin:$PATH
-cd /Volumes/Arbeit/bau/larus/rust_stufe0/algo
+cd ${LARUS_BAU:-.}/larus/rust_stufe0/algo
 export NAVBISECT=$1
 DEVMODE=gen nice cargo run --release -j 2 -p harness --features cmsis 2>&1 | tail -1
 (cd device && zsh build_nav.sh) >/dev/null || exit 1

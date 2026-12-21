@@ -1,0 +1,113 @@
+//! Absturzbericht und Fenster-Watchdog (WWDG) wie `Core/Src/watchdog_handler.cpp` (Prescaler 8, Fenster 0x60, Zaehler 127,
+//! Fruehwarnung). Der Bericht liegt in nicht initialisiertem RAM und ueberlebt den Reset; das Schreiben auf die SD-Karte
+//! (wie `write_crash_dump` der C++-Firmware) ist hier NICHT umgesetzt (kein FatFs).
+#![allow(static_mut_refs)]
+use crate::hw::{modify, put_hex, puts, rd, wr, RCC_APB1ENR};
+use core::mem::MaybeUninit;
+use cortex_m_rt::{exception, ExceptionFrame};
+
+const WWDG_BASE: u32 = 0x4000_2C00;
+const MAGIC: u32 = 0xC4A5_D001;
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct CrashDump {
+    pub magic: u32,
+    pub kind: u32,       // 1 HardFault, 2 Panic, 3 Watchdog-Fruehwarnung
+    pub regs: [u32; 8],  // r0 r1 r2 r3 r12 lr pc xpsr
+    pub sp: u32,
+    pub cfsr: u32, pub hfsr: u32, pub mmfar: u32, pub bfar: u32,
+    pub ms: u32,
+    pub info: u32,       // Panic: Zeilennummer
+    pub check: u32,
+}
+#[link_section = ".uninit.CRASH_DUMP"]
+#[no_mangle] pub static mut CRASH_DUMP: MaybeUninit<CrashDump> = MaybeUninit::uninit();
+/// Kopie des beim Start gefundenen Berichts (fuer Renode-Auswertung); LAST_CRASH_KIND = 0: keiner
+#[no_mangle] pub static mut LAST_CRASH: CrashDump = CrashDump { magic: 0, kind: 0, regs: [0; 8], sp: 0, cfsr: 0, hfsr: 0, mmfar: 0, bfar: 0, ms: 0, info: 0, check: 0 };
+#[no_mangle] pub static mut LAST_CRASH_KIND: u32 = 0;
+/// Simulator-Hilfe (nicht initialisiert, 0 im Renode-RAM): 1 = Zugriff auf ungueltige Adresse, 2 = Refresh einstellen, 3 = panic!
+#[link_section = ".uninit.CRASH_TRIGGER"]
+#[no_mangle] pub static mut CRASH_TRIGGER: MaybeUninit<u32> = MaybeUninit::uninit();
+#[no_mangle] pub static mut WWDG_EWI_COUNT: u32 = 0;
+
+fn checksum(d: &CrashDump) -> u32 {
+    let p = d as *const CrashDump as *const u32;
+    let mut s = 0x1234_5678u32;
+    for i in 0..(core::mem::size_of::<CrashDump>() / 4 - 1) { s = s.rotate_left(5) ^ unsafe { core::ptr::read(p.add(i)) }; }
+    s
+}
+fn store(mut d: CrashDump) {
+    d.magic = MAGIC; d.ms = crate::hw::millis(); d.check = checksum(&d);
+    unsafe { core::ptr::write_volatile(CRASH_DUMP.as_mut_ptr(), d); }
+}
+fn blank() -> CrashDump { CrashDump { magic: 0, kind: 0, regs: [0; 8], sp: 0, cfsr: 0, hfsr: 0, mmfar: 0, bfar: 0, ms: 0, info: 0, check: 0 } }
+
+/// Beim Start: Bericht des letzten Absturzes sichern und melden
+pub fn check_previous() {
+    let d = unsafe { core::ptr::read_volatile(CRASH_DUMP.as_ptr()) };
+    if d.magic == MAGIC && d.check == checksum(&d) {
+        unsafe { LAST_CRASH = d; LAST_CRASH_KIND = d.kind; }
+        puts("ABSTURZBERICHT kind="); put_hex(d.kind); puts(" pc="); put_hex(d.regs[6]); puts(" lr="); put_hex(d.regs[5]);
+        puts(" cfsr="); put_hex(d.cfsr); puts(" hfsr="); put_hex(d.hfsr); puts(" t="); put_hex(d.ms); puts("\r\n");
+        unsafe { core::ptr::write_volatile(CRASH_DUMP.as_mut_ptr(), blank()); }
+    }
+}
+
+pub fn trigger() -> u32 { unsafe { core::ptr::read_volatile(CRASH_TRIGGER.as_ptr()) } }
+
+pub fn wwdg_init() {
+    modify(RCC_APB1ENR, 0, 1 << 11);
+    wr(WWDG_BASE + 4, (1 << 9) | (3 << 7) | 0x60);   // EWI, WDGTB = 3 (Teiler 8), Fenster 0x60
+    wr(WWDG_BASE, 0x80 | 127);                       // WDGA, T = 127
+    unsafe { cortex_m::peripheral::NVIC::unmask(stm32_metapac::Interrupt::WWDG); }
+}
+pub fn wwdg_refresh() { wr(WWDG_BASE, 0x80 | 127); }
+pub fn wwdg_counter() -> u32 { rd(WWDG_BASE) & 0x7f }
+
+#[no_mangle]
+pub extern "C" fn WWDG() {
+    // Fruehwarnung: wie HAL_WWDG_EarlyWakeupCallback; Bericht sichern, dann den Reset zulassen
+    wr(WWDG_BASE + 8, 0);
+    unsafe { WWDG_EWI_COUNT += 1; }
+    let mut d = blank(); d.kind = 3;
+    store(d);
+    unsafe { if WWDG_EWI_COUNT < 2 { /* Zeit zum Sichern, dann Reset durch den Watchdog */ } }
+}
+
+#[exception]
+unsafe fn HardFault(ef: &ExceptionFrame) -> ! {
+    let mut d = blank(); d.kind = 1;
+    d.regs = [ef.r0(), ef.r1(), ef.r2(), ef.r3(), ef.r12(), ef.lr(), ef.pc(), ef.xpsr()];
+    d.sp = ef as *const _ as u32;
+    d.cfsr = rd(0xE000_ED28); d.hfsr = rd(0xE000_ED2C); d.mmfar = rd(0xE000_ED34); d.bfar = rd(0xE000_ED38);
+    store(d);
+    cortex_m::peripheral::SCB::sys_reset();
+}
+
+pub fn store_panic(line: u32) {
+    let mut d = blank(); d.kind = 2; d.info = line;
+    d.regs[5] = cortex_m::register::pc::read();
+    store(d);
+}
+
+/// Selbsttest (Feature crashtest): Watchdog bedienen, nach 3 s den ueber CRASH_TRIGGER gewaehlten Fehler ausloesen
+pub fn demo() -> ! {
+    wwdg_init();
+    puts("crashtest: Start, Trigger="); put_hex(trigger()); puts("\r\n");
+    let mut n = 0u32;
+    loop {
+        crate::hw::delay_ms(10);
+        n += 1;
+        unsafe { crate::CYCLES = n; }
+        let t = trigger();
+        if n % 4 == 0 && !(t == 2 && n > 300) { wwdg_refresh(); }
+        if n == 300 {
+            match t {
+                1 => unsafe { core::arch::asm!("udf #0"); },
+                3 => panic!("crashtest"),
+                _ => {}
+            }
+        }
+    }
+}

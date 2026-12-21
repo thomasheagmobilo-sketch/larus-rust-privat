@@ -12,7 +12,7 @@ sensoren SetHeading 123
 sensoren StaticPressurePa 87654
 sensoren TemperatureC 8.0
 sensoren DynamicPressurePa 345"
-./lauf_rust.sh cpp_vgl $SEK /Volumes/Arbeit/bau/renode_sim/larus/firmware/larus.elf
+./lauf_rust.sh cpp_vgl $SEK ${LARUS_BAU:-.}/renode_sim/larus/firmware/larus.elf
 ./lauf_rust.sh rs_vgl $SEK
 python3 - <<PY
 import re,struct

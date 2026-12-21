@@ -1,5 +1,5 @@
 export PATH=/opt/homebrew/bin:$HOME/.cargo/bin:$PATH
-cd /Volumes/Arbeit/bau/larus/rust_stufe0/algo
+cd ${LARUS_BAU:-.}/larus/rust_stufe0/algo
 # Host-Mutanten 1-3 (System-libm)
 for m in mutant1 mutant2 mutant3; do
   echo "== $m"; nice -n 15 cargo run --release -j 2 -p harness --features $m 2>&1 | grep GESAMT

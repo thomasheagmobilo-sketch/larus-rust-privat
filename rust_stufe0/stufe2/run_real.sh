@@ -1,7 +1,7 @@
 #!/bin/zsh
 # Aufruf: run_real.sh NAME ELF SEK  -> echter Welle-Ausschnitt
-export PATH=/Volumes/Arbeit/bau/larus/tc/arm-gnu-toolchain-14.3.rel1-darwin-arm64-arm-none-eabi/bin:/opt/homebrew/bin:$PATH
-cd /Volumes/Arbeit/bau/renode_sim/larus_s2 || exit 1
+export PATH=${LARUS_BAU:-.}/larus/tc/arm-gnu-toolchain-14.3.rel1-darwin-arm64-arm-none-eabi/bin:/opt/homebrew/bin:$PATH
+cd ${LARUS_BAU:-.}/renode_sim/larus_s2 || exit 1
 NAME=$1; export LARUS_ELF=$2; SEK=${3:-150}; export ELF=$2
 arm-none-eabi-nm "$LARUS_ELF" > symbole.nm
 bash gnss/symbole_holen.sh > /dev/null

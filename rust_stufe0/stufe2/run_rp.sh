@@ -1,7 +1,7 @@
 #!/bin/zsh
 # Aufruf: run_gen.sh NAME ELF SEK SENSOR_CSV [GNSS_CSV] [GNSS_MODUS] [SD_SRC]
-export PATH=/Volumes/Arbeit/bau/larus/tc/arm-gnu-toolchain-14.3.rel1-darwin-arm64-arm-none-eabi/bin:/opt/homebrew/bin:$PATH
-cd /Volumes/Arbeit/bau/renode_sim/larus_s2 || exit 1
+export PATH=${LARUS_BAU:-.}/larus/tc/arm-gnu-toolchain-14.3.rel1-darwin-arm64-arm-none-eabi/bin:/opt/homebrew/bin:$PATH
+cd ${LARUS_BAU:-.}/renode_sim/larus_s2 || exit 1
 NAME=$1; export LARUS_ELF=$2; SEK=$3; SENS=$4; export ELF=$2
 [[ -n $5 ]] && export GNSS_CSV=$PWD/$5
 [[ -n $6 ]] && export GNSS_MODUS=$6

@@ -6,7 +6,7 @@ import sys
 import math
 import datetime
 
-_hier = os.environ.get("GNSS_DIR", "/Volumes/Arbeit/bau/renode_sim/larus_s2/gnss")
+_hier = os.environ.get("GNSS_DIR", "<BAU>/renode_sim/larus_s2/gnss")
 if _hier not in sys.path:
     sys.path.insert(0, _hier)
 import gnss_ubx as ubx

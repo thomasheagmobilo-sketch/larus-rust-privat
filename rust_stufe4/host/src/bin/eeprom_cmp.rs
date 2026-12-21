@@ -150,11 +150,11 @@ fn store_line(id: u32, v: &[u32]) -> String {
     else { let mut s = format!("S {} {}", id, v.len()); for w in v { s += &format!(" {}", w); } s }
 }
 
-fn gen_swapcut(recovery: bool) {
+fn gen_swapcut(recovery: bool, gens: u32) {
     // wie tests/eeprom_power_cut: gefuellt, Seitentausch an jeder Stelle unterbrochen, Neustart, ggf. zweiter Ausfall im Neustart
     for page in 0..2u32 {
         println!("V {}", page);
-        for gen in 0..4 { let mut id = 1; while (id as usize) < N { let v = make_value(id, gen); println!("{}", store_line(id, &v)); id += 2; } }
+        for gen in 0..gens { let mut id = 1; while (id as usize) < N { let v = make_value(id, gen); println!("{}", store_line(id, &v)); id += 2; } }
         println!("K 0\nI {}\nP\nR\nA\nZ", page);
         // Anzahl Operationen eines Tauschs ist im Skript nicht bekannt: feste Obergrenze, Rest wirkungslos
         for style in 0..3 {
@@ -215,8 +215,9 @@ fn main() {
     match a.get(1).map(|s| s.as_str()) {
         Some("run") => run(),
         Some("gen") => match a[2].as_str() {
-            "swap" => gen_swapcut(false),
-            "recovery" => gen_swapcut(true),
+            "swap" => gen_swapcut(false, 4),
+            "recovery" => gen_swapcut(true, 4),
+            "tie" => gen_swapcut(false, 1),
             "random" => gen_random(a[3].parse().unwrap(), a[4].parse().unwrap(), a.get(5).map(|s| s == "big").unwrap_or(false)),
             _ => panic!(),
         },

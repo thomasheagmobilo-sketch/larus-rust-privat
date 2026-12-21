@@ -4,7 +4,7 @@
 #    (sonst ueberschreiben sie im C++-Link die Newlib-Funktionen sinf/cosf/powf/memcpy - das aendert das Verhalten des C++-Codes)
 #  - nur die larus_*-Symbole bleiben global
 # Aufruf: cd algo && zsh larus_fw/build_fw.sh [Features]   -> target/larus_rs.o
-export PATH=/Volumes/Arbeit/bau/larus/tc/arm-gnu-toolchain-14.3.rel1-darwin-arm64-arm-none-eabi/bin:/opt/homebrew/bin:$HOME/.cargo/bin:$PATH
+export PATH=${LARUS_BAU:-.}/larus/tc/arm-gnu-toolchain-14.3.rel1-darwin-arm64-arm-none-eabi/bin:/opt/homebrew/bin:$HOME/.cargo/bin:$PATH
 cd "$(dirname $0)/.." || exit 1
 nice cargo build --profile fw -j 2 -p larus_fw --target thumbv7em-none-eabihf ${1:+--features} ${1:+$1} 2>&1 | grep -E "^error|Finished"
 SRC=target/thumbv7em-none-eabihf/fw/liblarus_fw.a

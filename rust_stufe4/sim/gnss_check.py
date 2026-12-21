@@ -1,6 +1,6 @@
 # Laeuft in Renode (IronPython 2): speist NAV-PVT aus einer Flug-CSV in fw4 ein und vergleicht comm::coordinates mit den Sollwerten.
 import os, sys, struct, math
-GD = '/Volumes/Arbeit/bau/renode_sim/larus/gnss'
+GD = os.environ.get('GNSS_DIR', 'gnss')
 if GD not in sys.path: sys.path.insert(0, GD)
 os.environ['GNSS_DIR'] = GD
 import gnss_feed

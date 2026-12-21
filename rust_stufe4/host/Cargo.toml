@@ -7,6 +7,8 @@ license = "GPL-3.0-or-later"
 [dependencies]
 larus_eeprom = { path = "../larus_eeprom" }
 larus_update = { path = "../larus_update" }
+libm = "0.2"
+larus_algo = { path = "../../rust_stufe0/algo/larus_algo", features = ["cmsis", "fma", "o0"] }
 
 [features]
 mutant1 = ["larus_eeprom/mutant1"]

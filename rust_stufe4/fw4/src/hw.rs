@@ -1,0 +1,100 @@
+//! Grundausstattung: Register-Zugriff, Takt (168 MHz), SysTick-Millisekunden, GPIO, Debug-UART (USART6).
+use core::ptr::{read_volatile, write_volatile};
+use core::sync::atomic::{AtomicU32, Ordering};
+use cortex_m::peripheral::syst::SystClkSource;
+
+#[inline(always)] pub fn rd(a: u32) -> u32 { unsafe { read_volatile(a as *const u32) } }
+#[inline(always)] pub fn wr(a: u32, v: u32) { unsafe { write_volatile(a as *mut u32, v) } }
+#[inline(always)] pub fn modify(a: u32, clear: u32, set: u32) { wr(a, (rd(a) & !clear) | set) }
+
+pub const RCC: u32 = 0x4002_3800;
+pub const RCC_CR: u32 = RCC;
+pub const RCC_PLLCFGR: u32 = RCC + 4;
+pub const RCC_CFGR: u32 = RCC + 8;
+pub const RCC_AHB1ENR: u32 = RCC + 0x30;
+#[cfg(feature = "usb")]
+pub const RCC_AHB2ENR: u32 = RCC + 0x34;
+pub const RCC_APB1ENR: u32 = RCC + 0x40;
+pub const RCC_APB2ENR: u32 = RCC + 0x44;
+pub const FLASH_ACR: u32 = 0x4002_3C00;
+pub const GPIOA: u32 = 0x4002_0000;
+pub const GPIOB: u32 = 0x4002_0400;
+pub const GPIOC: u32 = 0x4002_0800;
+pub const GPIOD: u32 = 0x4002_0C00;
+pub const USART6: u32 = 0x4001_1400;
+
+static MS: AtomicU32 = AtomicU32::new(0);
+pub fn millis() -> u32 { MS.load(Ordering::Relaxed) }
+
+#[cortex_m_rt::exception]
+fn SysTick() { MS.fetch_add(1, Ordering::Relaxed); }
+
+/// HSE 8 MHz -> PLL 168 MHz (M=8, N=336, P=2, Q=7), APB1 /4 = 42 MHz, APB2 /2 = 84 MHz
+pub fn clock_init(syst: &mut cortex_m::peripheral::SYST) {
+    modify(RCC_CR, 0, 1 << 16);
+    let mut n = 0u32;
+    while rd(RCC_CR) & (1 << 17) == 0 { n += 1; if n > 1_000_000 { break; } }
+    modify(RCC_APB1ENR, 0, 1 << 28);
+    wr(FLASH_ACR, 5 | (1 << 8) | (1 << 9) | (1 << 10));
+    modify(RCC_CFGR, (7 << 10) | (7 << 13), (5 << 10) | (4 << 13));
+    wr(RCC_PLLCFGR, 8 | (336 << 6) | (0 << 16) | (1 << 22) | (7 << 24));
+    modify(RCC_CR, 0, 1 << 24);
+    n = 0;
+    while rd(RCC_CR) & (1 << 25) == 0 { n += 1; if n > 1_000_000 { break; } }
+    modify(RCC_CFGR, 3, 2);
+    n = 0;
+    while (rd(RCC_CFGR) >> 2) & 3 != 2 { n += 1; if n > 1_000_000 { break; } }
+    syst.set_clock_source(SystClkSource::Core);
+    syst.set_reload(168_000 - 1);
+    syst.clear_current();
+    syst.enable_counter();
+    syst.enable_interrupt();
+}
+
+pub fn delay_ms(ms: u32) { let t = millis(); while millis().wrapping_sub(t) < ms { cortex_m::asm::wfi(); } }
+
+pub fn gpio_clock_all() {
+    // GPIOA..D, DMA1, DMA2
+    modify(RCC_AHB1ENR, 0, 0xF | (1 << 21) | (1 << 22));
+}
+
+fn set2(port: u32, off: u32, pin: u32, v: u32) { modify(port + off, 3 << (pin * 2), v << (pin * 2)); }
+
+pub fn gpio_af(port: u32, pin: u32, af: u32, open_drain: bool, pullup: bool) {
+    set2(port, 0x00, pin, 2);                      // MODER = Alternate
+    let reg = port + 0x20 + (pin / 8) * 4;
+    modify(reg, 0xF << ((pin % 8) * 4), af << ((pin % 8) * 4));
+    set2(port, 0x08, pin, 3);                      // sehr schnell
+    modify(port + 4, 1 << pin, if open_drain { 1 << pin } else { 0 });
+    set2(port, 0x0C, pin, if pullup { 1 } else { 0 });
+}
+pub fn gpio_out(port: u32, pin: u32, open_drain: bool, level: bool) {
+    gpio_write(port, pin, level);
+    set2(port, 0x00, pin, 1);
+    set2(port, 0x08, pin, 3);
+    modify(port + 4, 1 << pin, if open_drain { 1 << pin } else { 0 });
+}
+pub fn gpio_in(port: u32, pin: u32) { set2(port, 0x00, pin, 0); }
+pub fn gpio_write(port: u32, pin: u32, level: bool) { wr(port + 0x18, if level { 1 << pin } else { 1 << (pin + 16) }); }
+pub fn gpio_read(port: u32, pin: u32) -> bool { rd(port + 0x10) & (1 << pin) != 0 }
+
+// ---- Debug-Ausgabe USART6 (PC6) ----
+pub fn debug_init() {
+    modify(RCC_APB2ENR, 0, 1 << 5);
+    gpio_af(GPIOC, 6, 8, false, false);
+    wr(USART6 + 8, 84_000_000 / 115_200);
+    wr(USART6 + 0xC, (1 << 13) | (1 << 3));
+}
+pub fn putc(c: u8) {
+    let mut n = 0u32;
+    while rd(USART6) & (1 << 7) == 0 { n += 1; if n > 100_000 { return; } }
+    wr(USART6 + 4, c as u32);
+}
+pub fn puts(s: &str) { for b in s.bytes() { putc(b); } }
+pub fn put_u32(mut v: u32) {
+    let mut b = [0u8; 10]; let mut i = 10;
+    if v == 0 { putc(b'0'); return; }
+    while v > 0 { i -= 1; b[i] = b'0' + (v % 10) as u8; v /= 10; }
+    for k in i..10 { putc(b[k]); }
+}
+pub fn put_hex(v: u32) { for s in (0..8).rev() { let d = ((v >> (s * 4)) & 15) as u8; putc(if d < 10 { b'0' + d } else { b'a' + d - 10 }); } }
