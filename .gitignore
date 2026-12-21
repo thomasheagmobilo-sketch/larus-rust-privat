@@ -7,4 +7,4 @@ out/
 venv/
 build/
 __pycache__/
-!FATFS/Target/
+!ref/sw_stm32/FATFS/Target/
