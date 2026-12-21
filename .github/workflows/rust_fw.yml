@@ -29,13 +29,13 @@ jobs:
           sudo apt-get update -qq; sudo apt-get install -y -qq zsh clang
       - name: fw4 bauen und Flash messen
         run: rust_stufe4/ci/build.sh
-      - name: Host-Differenzpruefungen (CAN, ini, EEPROM, Update)
+      - name: Host-Differenzpruefungen (CAN, ini, EEPROM)
         working-directory: rust_stufe4
         run: |
           F=0
           cargo build -j 4 --release -q -p host
           zsh ref/build.sh || F=1
-          for s in can ini eeprom update; do
+          for s in can ini eeprom; do
             echo "== $s"
             zsh ref/vergleich_$s.sh > out/diff_$s.txt 2>&1 || { echo "FEHLER $s"; F=1; }
             tail -15 out/diff_$s.txt

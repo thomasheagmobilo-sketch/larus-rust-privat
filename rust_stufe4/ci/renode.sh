@@ -27,7 +27,7 @@ ${RUN:-emulation RunFor \"$(hms $2)\"}
 ${POST:-}
 quit
 EOR
-  timeout ${LIMIT:-900} $RENODE --disable-xwt --console $OUT/$n.resc < /dev/null 2>&1 | sed 's/\x1b\[[0-9;]*m//g' | grep -v -E '^\s*$|WARNING' > $OUT/$n.log
+  timeout ${LIMIT:-900} $RENODE --disable-xwt --console $OUT/$n.resc < /dev/null 2>&1 | sed 's/\x1b\[[0-9;]*m//g' | tr -d '\r' | grep -v -E '^\s*$|WARNING' > $OUT/$n.log
   if [ -f $OUT/$n.usart6 ]; then tr -d '\r' < $OUT/$n.usart6 > $OUT/$n.txt; else : > $OUT/$n.txt; fi
 }
 sdcard() { bash $SIM/sd/make_image.sh $1 >/dev/null; }   # frisches FAT-Image mit logger/
@@ -76,6 +76,7 @@ gesamt|crash)
 $(sdcmds $IMG)
 sensoren LoadFlight @$SIM/fluege_sensor/synthetisch_sensoren.csv
 sysbus.usart1 CreateFileBackend @$OUT/$1.usart1 true
+$([ $1 = crash ] && printf 'macro reset\n"""\n    sysbus LoadELF @%s\n"""' $ELF)
 sysbus Unregister sysbus.usart3
 machine LoadPlatformDescription @$SIM/gnss/gnss_ergaenzung.repl"
   RUN="python \"import sys; sys.path.insert(0,'$R4/sim'); import gnss_check; gnss_check.lauf(monitor, '$SIM/gnss/fluege/synthetisch.csv', 60, 3.0)\""
@@ -104,8 +105,8 @@ zyklus)
   cd $SIM
   sed -i 's/auswertung.installieren(monitor)/auswertung.installieren(monitor); import replay; replay.installieren(monitor)/; s/auswertung.bericht(monitor)/auswertung.bericht(monitor); import replay; replay.bericht()/' gesamt.resc
   sed -i "s|^RENODE=.*|RENODE=$RENODE|" lauf.sh
-  bash sd/make_image.sh sd/sdkarte.img >/dev/null; bash ci/ereignis_symbole.sh >/dev/null; arm-none-eabi-nm -C firmware/larus.elf > symbole.nm
-  REPLAY_MODE=rec REPLAY_FILE=$OUT/cpp.rec LARUS_ELF=$SIM/firmware/larus.elf timeout 2400 bash lauf.sh cpprec $SEK "" fluege_sensor/synthetisch_sensoren.csv
+  bash sd/make_image.sh sd/sdkarte.img >/dev/null; bash ci/ereignis_symbole.sh >/dev/null; arm-none-eabi-nm firmware/larus.elf > symbole.nm   # ohne -C: replay.py braucht die Namen ohne Leerzeichen
+  REPLAY_MODE=rec REPLAY_FILE=$OUT/cpp.rec LARUS_ELF=$SIM/firmware/larus.elf timeout 1500 bash lauf.sh cpprec $SEK "" fluege_sensor/synthetisch_sensoren.csv
   cp laeufe/cpprec.log $OUT/; ls -l $OUT/cpp.rec
   cd $R4
   ELF=$OUT/replay.elf; export NM_FILE=$OUT/replay.nm; arm-none-eabi-nm $ELF > $NM_FILE
