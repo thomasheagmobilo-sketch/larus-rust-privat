@@ -42,6 +42,8 @@ jobs:
           sed -i "s#<BAU>/larus/rust_stufe3/esp#$PWD#" sdkconfig.defaults
           export ESP_IDF_TOOLS_INSTALL_DIR=global
           cargo build --release
-          ls -l target/xtensa-esp32-espidf/release/larus_esp
-          grep -E "^CONFIG_FREERTOS_HZ=1000|^CONFIG_BT_SPP_ENABLED=y" target/xtensa-esp32-espidf/release/build/esp-idf-sys-*/out/sdkconfig
-          test "$(grep -cE '^CONFIG_FREERTOS_HZ=1000|^CONFIG_BT_SPP_ENABLED=y' target/xtensa-esp32-espidf/release/build/esp-idf-sys-*/out/sdkconfig)" = 2
+          C=$(find target -name sdkconfig -path "*esp-idf-sys*" | head -1); echo "$C"
+          for w in CONFIG_FREERTOS_HZ=1000 CONFIG_BT_SPP_ENABLED=y CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE=y; do grep -x "$w" "$C"; done
+          # Programm muss in eine OTA-Partition passen (partitions.csv: 0x1E0000)
+          xtensa-esp32-elf-size target/xtensa-esp32-espidf/release/larus_esp | tee size.txt
+          awk 'NR==2 {n = $1 + $2; print "Programmgroesse", n, "von", 1966080; exit (n > 0 && n < 1966080) ? 0 : 1}' size.txt
