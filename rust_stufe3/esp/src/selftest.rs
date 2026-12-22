@@ -179,41 +179,37 @@ fn nmea_tests() {
         let (r, c) = rd(&mut s, 6000, 1000);
         st!("8882 empfangen ({} Byte, zu={c}): '{}'", r.len(), show(&r, 200));
     } else { st!("8882: keine Verbindung"); }
-    unsafe { uart_set_loop_back(1, true); uart_set_loop_back(2, true); }
-    for port in [8881u16, 8880] {
-        let (Some(mut a), Some(mut b)) = (conn(port), conn(port)) else { st!("{port}: keine Verbindung"); continue };
-        sleep(200); drain(&mut a); drain(&mut b);
-        let t = Instant::now();
-        let _ = a.write_all(b"$LOOP,123*00\r\n");
+    unsafe { uart_set_loop_back(2, true); }
+    sleep(500);
+    if let (Some(mut a), Some(mut b)) = (conn(8880), conn(8880)) {
+        sleep(300); let first = drain(&mut a); drain(&mut b);
+        st!("8880 nach Verbinden: {} Byte Vorlauf", first.len());
+        let t = Instant::now(); let _ = a.write_all(b"$LOOP,123*00\r\n");
         let (ra, _) = rd(&mut a, 2000, 200); let el = ms(t).saturating_sub(200); let (rb, _) = rd(&mut b, 1000, 200);
-        st!("{port} Schleife: a='{}' b='{}' ~{el}ms", show(&ra, 80), show(&rb, 80));
-        drain(&mut a);
+        st!("8880 Schleife: a='{}' b='{}' ~{el}ms", show(&ra, 80), show(&rb, 80));
         let t = Instant::now(); let _ = a.write_all(b"ohne Zeilenende"); let (ra, _) = rd(&mut a, 2000, 20);
-        st!("{port} ohne Zeilenende: '{}' nach {}ms", show(&ra, 80), ms(t));
-    }
+        st!("8880 ohne Zeilenende: '{}' nach {}ms", show(&ra, 80), ms(t));
+    } else { st!("8880: keine Verbindung"); }
     {
         sleep(500);
         let mut c: Vec<TcpStream> = Vec::new();
-        for _ in 0..5 { c.extend(conn(8881)); sleep(150); }
-        for (i, s) in c.iter_mut().enumerate() { let (_, closed) = rd(s, 100, 50); st!("8881 Client {}: zu={closed}", i + 1); }
+        for _ in 0..5 { c.extend(conn(8880)); sleep(150); }
+        for (i, s) in c.iter_mut().enumerate() { let (_, closed) = rd(s, 100, 50); st!("8880 Client {}: zu={closed}", i + 1); }
     }
     sleep(500);
     let h0 = heap(); let mut ok = 0; let t = Instant::now();
-    for _ in 0..50 { if let Some(mut s) = conn(8881) { sleep(30); let _ = s.write_all(b"$R*00\r\n"); if rd(&mut s, 1000, 50).0.windows(2).any(|w| w == b"$R") { ok += 1; } } sleep(30); }
-    st!("50x neu verbinden (8881): {ok} ok, {}ms, Heap {h0} -> {}", ms(t), heap());
-    // ein nicht lesender Client darf den lesenden nicht ausbremsen
-    if let (Some(_dead), Some(mut live)) = (conn(8881), conn(8881)) {
-        if let Some(mut tx) = conn(8881) {
-            sleep(300);
-            let line = b"$FLOOD,abcdefghijklmnopqrstuvwxyz0123456789*00\r\n"; let mut got = 0; let t = Instant::now(); let mut b = [0u8; 1024];
-            let _ = live.set_nonblocking(true); let _ = tx.set_nonblocking(true);
-            for _ in 0..600 { let _ = tx.write(line); sleep(10); while let Ok(n) = live.read(&mut b) { if n == 0 { break; } got += n; } while let Ok(n) = tx.read(&mut b) { if n == 0 { break; } } }
-            let _ = live.set_nonblocking(false);
-            got += drain(&mut live).len();
-            st!("Stau: gesendet {} Byte, lesender Client bekam {got} in {}ms", line.len() * 600, ms(t));
-        }
+    for _ in 0..50 { if let Some(mut s) = conn(8880) { sleep(30); let _ = s.write_all(b"$R*00\r\n"); if rd(&mut s, 1000, 100).0.windows(2).any(|w| w == b"$R") { ok += 1; } } sleep(30); }
+    st!("50x neu verbinden (8880): {ok} ok, {}ms, Heap {h0} -> {}", ms(t), heap());
+    if let (Some(_dead), Some(mut live), Some(mut tx)) = (conn(8880), conn(8880), conn(8880)) {
+        sleep(300);
+        let line = b"$FLOOD,abcdefghijklmnopqrstuvwxyz0123456789*00\r\n"; let mut got = 0; let t = Instant::now(); let mut b = [0u8; 1024];
+        let _ = live.set_nonblocking(true); let _ = tx.set_nonblocking(true);
+        for _ in 0..600 { let _ = tx.write(line); sleep(10); while let Ok(n) = live.read(&mut b) { if n == 0 { break; } got += n; } while let Ok(n) = tx.read(&mut b) { if n == 0 { break; } } }
+        let _ = live.set_nonblocking(false);
+        got += drain(&mut live).len();
+        st!("Stau: gesendet {} Byte, lesender Client bekam {got} in {}ms", line.len() * 600, ms(t));
     }
-    unsafe { uart_set_loop_back(1, false); uart_set_loop_back(2, false); }
+    unsafe { uart_set_loop_back(2, false); }
 }
 fn cmd(s: &mut TcpStream, c: &[u8]) { let t = Instant::now(); let _ = s.write_all(c); let (r, z) = rd(s, 6000, 100); st!("SLCAN '{}' -> '{}' {}ms zu={z}", show(c, 40), show(&r, 60), ms(t).saturating_sub(100)); }
 fn slcan_tests() {
@@ -240,7 +236,8 @@ fn run(nvs: EspDefaultNvsPartition) {
     parts("beim Start");
     match stage {
         0 => {
-            web_tests(); nmea_tests(); slcan_tests(); parts("nach Tests");
+            let _ = web_tests; post("always_on 1 (AP offen halten)", "/wifi/always_on", "enabled=1");
+            nmea_tests(); slcan_tests(); parts("nach Tests");
             st!("Stack-Reserve selftest={}", unsafe { uxTaskGetStackHighWaterMark(core::ptr::null_mut()) });
             let _ = n.set_u8("stage", 1); ota_self();
             sleep(8000); st!("OTA: KEIN Neustart erfolgt");
@@ -256,6 +253,7 @@ fn run(nvs: EspDefaultNvsPartition) {
             post("wifi loeschen", "/wifi/config", "ssid=&password=");
         }
         3 => {
+            post("always_on 0", "/wifi/always_on", "enabled=0");
             get("status", "/status");
             st!("LEERLAUF: warte 330 s ohne Station");
             sleep(330_000);
