@@ -1,5 +1,5 @@
 #!/bin/bash
-# Renode-Laeufe fuer fw4. Aufruf aus rust_stufe4: SIM=<larus-sim-privat> RENODE=<renode> ci/renode.sh can|nmea|cfg|log|gesamt|crash|zyklus
+# Renode-Laeufe fuer fw4. Aufruf aus rust_stufe4: SIM=<larus-sim-privat> RENODE=<renode> ci/renode.sh can|nmea|cfg|log|gesamt|crash|haenger|zyklus
 # Plattform-Modelle (Sensoren, SD, GNSS) kommen aus larus-sim-privat (vorher dort ci/pfade.sh).
 # Laeuft in einer frischen Arbeitskopie (CI): out/ ist leer.
 set -u
@@ -64,11 +64,14 @@ log)
   mcopy -o -i $IMG ::logger/260101_120000.lrsx $OUT/log_rs.lrsx; mcopy -o -i $IMG ::261220_113059.CRASHDUMP $OUT/crash_rs.txt
   cmp $OUT/log_rs.lrsx $B/log_cpp.lrsx; chk ".lrsx == Original-C++" $?
   cmp $OUT/crash_rs.txt $B/crash_cpp.txt; chk "Absturzbericht == Original-Textformat" $? ;;
-gesamt|crash)
+gesamt|crash|haenger)
   cargo build -j 4 --release -q -p host --bin lrsx_check
   IMG=$OUT/sd_$1.img; sdcard $IMG
   printf 'Vario_TC = 3\r\n' > $OUT/t.ini; mcopy -o -i $IMG $OUT/t.ini ::larus_sensor_config.ini
-  ELF=$OUT/gesamt.elf; [ $1 = crash ] && ELF=$OUT/crashinject.elf
+  # vorhandenes Log mit dem Namen, den die Firmware beim ersten Fix waehlt (synthetischer Flug 20.06.26 10:00:00): darf nicht ueberschrieben werden
+  VORHER=260620_100000.lrsx
+  [ $1 = gesamt ] && { printf 'VORHER-LOG, darf nicht ueberschrieben werden\n' > $OUT/vorher.lrsx; mcopy -o -i $IMG $OUT/vorher.lrsx ::logger/$VORHER; }
+  ELF=$OUT/gesamt.elf; [ $1 = crash ] && ELF=$OUT/crashinject.elf; [ $1 = haenger ] && ELF=$OUT/hanginject.elf
   export NM_FILE=$OUT/$1.nm; arm-none-eabi-nm $ELF > $NM_FILE
   SYMS="CYCLES RESTARTS STACK_USED_MAX STACK_FREE_MIN SDLOG_BYTES SDLOG_ERRORS SDLOG_MAX_MS CAN_SENT CAN_DROPPED CFG_WRITES ARENA_PEAK LAST_CRASH_KIND GNSS_ERRORS"
   POST=$(for s in $SYMS; do a=$(sym $s); [ -n "$a" ] && printf 'echo "SYM %s"\nsysbus ReadDoubleWord %s\n' $s $a; done)
@@ -87,6 +90,14 @@ machine LoadPlatformDescription @$SIM/gnss/gnss_ergaenzung.repl"
   grep -E "^GNSS" $OUT/$1.log
   val() { grep "^$1=" $2 | cut -d= -f2; }
   W=$OUT/$1.werte
+  starts=$(grep -c "LARUS-RS fw4 start" $OUT/$1.txt)
+  if [ $1 = haenger ]; then
+    # Endlosschleife ab Zyklus 600 ohne Watchdog-Bedienung: der IWDG muss neu starten
+    grep -q HAENGER $OUT/$1.txt; chk "Haenger eingespeist" $?
+    [ "$starts" -ge 2 ]; chk "IWDG startet nach Haenger neu ($starts Starts)" $?
+    exit $FAIL
+  fi
+  [ $1 = gesamt ] && { [ "$starts" = 1 ]; chk "kein Watchdog-Reset im Normalbetrieb ($starts Start)" $?; }
   [ $1 = crash ] || { grep -q "ini angewendet" $OUT/$1.txt; chk "ini von SD angewendet" $?; }
   c=$(val CYCLES $W); [ "${c:-0}" -gt 3000 ]; chk "Zyklen laufen (${c:-0})" $?
   s=$(val SDLOG_BYTES $W); [ "${s:-0}" -gt 100000 ]; chk "Log waechst (${s:-0} Byte)" $?
@@ -95,8 +106,15 @@ machine LoadPlatformDescription @$SIM/gnss/gnss_ergaenzung.repl"
   n=$(grep -c '^\$' $OUT/$1.usart1); [ "$n" -gt 500 ]; chk "NMEA auf USART1 ($n Zeilen)" $?
   mdir -/ -i $IMG :: | tee $OUT/$1.dir
   mkdir -p $OUT/logger_$1; mcopy -o -i $IMG '::logger/*' $OUT/logger_$1/
+  if [ $1 = gesamt ]; then
+    cmp $OUT/vorher.lrsx $OUT/logger_$1/$VORHER; chk "vorhandenes Log nicht ueberschrieben" $?
+    test -s $OUT/logger_$1/${VORHER%.lrsx}_01.lrsx; chk "neues Log als ${VORHER%.lrsx}_01.lrsx" $?
+    rm -f $OUT/logger_$1/$VORHER
+  fi
   for f in $OUT/logger_$1/*; do echo "$f"; target/release/lrsx_check $f; done | tee $OUT/$1.lrsx.txt
-  grep -q "fehlerhaft 0" $OUT/$1.lrsx.txt; chk "Log-Saetze mit Original-CRC gueltig" $?
+  # JEDE Datei braucht Saetze und 0 fehlerhafte (vorher genuegte eine Zeile "fehlerhaft 0", auch von einer leeren Datei)
+  awk '/^Saetze/{n++; if ($2 == 0 || $4 != 0) bad++} END{exit (n > 0 && bad == 0) ? 0 : 1}' $OUT/$1.lrsx.txt
+  chk "jede Log-Datei hat Saetze, alle mit Original-CRC gueltig ($(grep -c '^Saetze' $OUT/$1.lrsx.txt) Dateien)" $?
   if [ $1 = crash ]; then mdir -i $IMG :: | grep -q -i CRASHD; chk "CRASHDUMP nach Neustart auf der Karte" $?; fi ;;
 zyklus)
   # C++-Firmware (mit Haken) auf synthetischen Daten aufzeichnen, in fw4 wiedergeben, Ausgaben je Zyklus vergleichen

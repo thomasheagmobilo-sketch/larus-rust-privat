@@ -11,6 +11,8 @@ vergleiche() { # name args...
   ref/build/eeprom_ref < build/skripte/$n.txt > build/skripte/$n.cpp.out
   nice $BIN run < build/skripte/$n.txt > build/skripte/$n.rs.out
   zeilen=$(wc -l < build/skripte/$n.txt)
+  # leeres Skript (Werkzeug fehlt/abgestuerzt): beide Ausgaben leer und "gleich" -> frueher OK ohne Pruefung
+  if [ "$zeilen" -eq 0 ] || [ ! -s build/skripte/$n.cpp.out ]; then echo "LEER  $n ($zeilen Zeilen) - nichts geprueft"; fail=1; return; fi
   if cmp -s build/skripte/$n.cpp.out build/skripte/$n.rs.out; then
     echo "OK    $n ($zeilen Zeilen)"
   else

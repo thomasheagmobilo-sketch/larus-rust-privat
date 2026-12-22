@@ -5,7 +5,7 @@ cd "$(dirname "$0")/.."
 mkdir -p out
 (
 echo "Variante;text;data;bss;Flash(text+data) Byte"
-for v in "live:" "gesamt:sd" "gesamt_usb:sd usb" "crashinject:sd crashinject" "replay:replay" "cantest:cantest" "nmeatest:nmeatest" \
+for v in "live:" "gesamt:sd" "gesamt_usb:sd usb" "crashinject:sd crashinject" "hanginject:sd hanginject" "replay:replay" "cantest:cantest" "nmeatest:nmeatest" \
          "cfgtest:cfgtest" "logtest:logtest" "crashtest:crashtest" "flashtest:flashtest" "sdtest:sdtest"; do
   n=${v%%:*}; f=${v#*:}
   (cd fw4 && cargo build -j 4 --release ${f:+--features "$f"}) >&2
