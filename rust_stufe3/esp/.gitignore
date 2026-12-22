@@ -1,0 +1,9 @@
+target/
+build.log
+managed_components/
+flash.bin
+qemu.pid
+larus_esp.bin
+flash*.bin
+larus_*.bin
+*.log

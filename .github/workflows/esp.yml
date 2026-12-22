@@ -1,0 +1,45 @@
+name: ESP32-Firmware (Bau)
+
+# Uebersetzt die ESP32-App (esp-idf-svc, ESP-IDF v5.4.2). Kein Lauf auf Hardware oder im Simulator.
+# Ein Job; teilt die Sperre mit rust_fw, damit nie mehr als 4 Jobs gleichzeitig laufen.
+on:
+  push:
+    branches: [main]
+    paths: ["rust_stufe3/esp/**", "rust_stufe3/crates/**", ".github/workflows/esp.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: rust-fw-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  bau:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.espressif
+            ~/.cargo/registry
+          key: esp-idf-5.4.2-${{ hashFiles('rust_stufe3/esp/Cargo.lock') }}
+      - name: Werkzeuge
+        run: |
+          sudo apt-get update -qq; sudo apt-get install -y -qq libudev-dev python3-venv ninja-build
+          curl -fsSL -o "$RUNNER_TEMP/espup" https://github.com/esp-rs/espup/releases/latest/download/espup-x86_64-unknown-linux-gnu
+          chmod +x "$RUNNER_TEMP/espup"; "$RUNNER_TEMP/espup" install --targets esp32 --export-file "$RUNNER_TEMP/export-esp.sh"
+          cargo install -q ldproxy --locked
+      - name: Bauen
+        working-directory: rust_stufe3/esp
+        run: |
+          . "$RUNNER_TEMP/export-esp.sh"
+          sed -i "s#<BAU>/larus/rust_stufe3/esp#$PWD#" sdkconfig.defaults
+          export ESP_IDF_TOOLS_INSTALL_DIR=global
+          cargo build --release
+          ls -l target/xtensa-esp32-espidf/release/larus_esp
+          grep -E "^CONFIG_FREERTOS_HZ=1000|^CONFIG_BT_SPP_ENABLED=y" target/xtensa-esp32-espidf/release/build/esp-idf-sys-*/out/sdkconfig
+          test "$(grep -cE '^CONFIG_FREERTOS_HZ=1000|^CONFIG_BT_SPP_ENABLED=y' target/xtensa-esp32-espidf/release/build/esp-idf-sys-*/out/sdkconfig)" = 2
