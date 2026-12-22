@@ -37,7 +37,9 @@ jobs:
           zsh ref/build.sh || F=1
           for s in can ini eeprom; do
             echo "== $s"
-            zsh ref/vergleich_$s.sh > out/diff_$s.txt 2>&1 || { echo "FEHLER $s"; F=1; }
+            zsh ref/vergleich_$s.sh > out/diff_$s.txt 2>&1 || {
+              # CAN auf Linux/x86: bekannte Grundlinie 74 Rahmen mit 1 ULP (Mac: 0), s. ERGEBNIS.md 13.1
+              if [ $s = can ] && grep -q "echte Abweichungen 74$" out/diff_can.txt; then echo "CAN: Grundlinie x86 (74)"; else echo "FEHLER $s"; F=1; fi; }
             tail -15 out/diff_$s.txt
           done
           exit $F

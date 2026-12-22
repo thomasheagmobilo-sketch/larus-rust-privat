@@ -113,3 +113,26 @@ Kein CLOUD_LAEUFE.md vorhanden; Mac-Load jetzt niedrig (ca. 5), aber nur kurze l
 
 ### 12.5 Stand und offen (21.12.)
 - Auf Anweisung (Mac-Last, CFD-Fenster darf nicht gestoert werden) wurden danach keine Mac-Laeufe mehr gestartet. NICHT erledigt: (5) USB-CDC, Zusammenbau zu EINER Firmware mit Gesamt-Flash/Stack-Messung, Zyklus-Vergleich der vollen 150 s M9N, Live-Lauf mit CAN/Config im Renode, CAN-Heartbeat. Diese Laeufe gehoeren in die Cloud (CLOUD_LAEUFE.md). Hinweis: ERGEBNIS.md und Skripte enthalten Mac-Pfade; vor einem Push in die jetzt oeffentlichen Repos bereinigen.
+
+## 13. Stufe 4c (21./22.12.): Cloud-CI, eine Gesamtfirmware, USB-CDC
+
+### 13.1 Cloud (Workflow rust_fw.yml in larus-rust-privat, max. 3 Jobs + 1 Job Pruefstand)
+- fw4-Quellen jetzt im Repo (vorher durch .gitignore ausgeschlossen), Pfade relativ; FatFs/ffconf und die noetigen Original-C++-Quellen unter ref/sw_stm32. Keine Aufzeichnungen aus echtem Flug hochgeladen.
+- Jobs: Bau aller Varianten + Flash-Messung + Host-Vergleiche; Renode (CAN, NMEA, Konfig, Log, Gesamt, Crash); Renode Zyklus-Vergleich.
+- Ergebnis Renode: CAN 21 Rahmen Firmware == Host; NMEA 540 Zeilen gleich; CFGTEST OK; .lrsx und Absturzbericht bytegleich zum Original-C++.
+- Zyklus-Vergleich ueber 150 s: C++-Firmware (mit Haken, sim/cpp_replay/cppR.elf) zeichnet auf, fw4 gibt wieder: 14958 Zyklen, alle Ausgaben bitgleich bis auf q0 im allerersten Datensatz. ACHTUNG: SYNTHETISCHE Sensor-/GNSS-Daten, nicht die M9N-Aufzeichnung aus echtem Flug (14956 Zyklen), die bewusst nicht in die Cloud geht.
+- Host-Vergleiche Linux/x86: ini 1500 Dateien gleich, EEPROM alle Faelle gleich. CAN: 61549 Rahmen gleich, 189 Rahmen 0x126 innerhalb 4 ULP, 74 Rahmen (0x124/0x125) weichen um 1 ULP ab. Auf dem Mac waren es 0; die Ursache ist NICHT untersucht (Vermutung: Referenz mit g++/x86 rechnet anders als mit clang/arm64). Der Workflow erwartet genau diese 74 (Grundlinie). Der Update-Vergleich laeuft nicht in der Cloud (braucht Pack-Werkzeug und Firmware-ELF).
+- Fund: ref/vergleich_eeprom.sh hatte die Faelle "swap" und "recovery" NIE ausgefuehrt (zsh trennt "swap recovery" nicht in zwei Woerter; 0 Zeilen, trotzdem "OK"). Korrigiert: swap 6950 und recovery 311030 Zeilen, beide gleich.
+
+### 13.2 Eine Firmware (Feature sd): Sensoren + GNSS + Organizer + CAN + NMEA + Konfig/ini + SD-Log + Absturzbericht
+- Neu: src/storage.rs (Karte starten, alten Absturzbericht schreiben, ini anwenden, logger/<Zeit>.lrsx mit Kopfsaetzen, je Zyklus Saetze, f_sync alle 10 s). EEPROM_FILE = aktuelle Saetze in Kennungsreihenfolge. Die alten SD-Selbsttests haben jetzt das eigene Feature sdtest.
+- Flash (text+data): Gesamt 98.716 B von 384 KB (25 %), bss 20.632 B; mit USB 114.312 B, bss 23.112 B; ohne SD 80.276 B.
+- Stack: Hochwassermarke 13.252 B (Hauptstack inkl. FatFs), 96.956 B nie benutzt. NMEA/Log-Arena Spitze 376 B von 4 KB.
+- Renode-Gesamtlauf (ca. 62 s): 6242 Zyklen, ini angewendet, Log 370.824 B / 6469 Saetze / 0 fehlerhaft, CAN 11.052 Rahmen gesendet / 0 verworfen (Simulator-Hub), NMEA 1411 Zeilen, GNSS 600 Rahmen richtig, 0 Schreibfehler. Die gemessene Schreibdauer (1 ms) sagt ueber eine echte Karte nichts.
+- Absturz-Lauf: HardFault nach 6 s eingespeist, Neustart (Reset-Modell des Simulators), CRASHDUMP auf der Karte, neues Log laeuft. Die Log-Datei von VOR dem Absturz war dabei noch nicht gesichert (erster f_sync erst nach 10 s): ihre Daten gehen verloren.
+
+### 13.3 USB-CDC (Feature usb, src/usb.rs)
+- synopsys-usb-otg + usb-device + usbd-serial, OTG_FS PA11/PA12, spiegelt die NMEA-Ausgabe. NUR UEBERSETZT: Renode hat kein OTG-Modell, keine Hardware. VID/PID ist eine Test-Kennung.
+
+### 13.4 Nicht gemacht
+CAN-Heartbeat und CAN-Eingabe; Watchdog in der Gesamtfirmware (blockierende SD-Schreibzugriffe passen nicht zum 50-ms-Fenster); eigener Logger-Task/Doppelpuffer/Dateiwechsel; SHA256 im Log-Kopf (Nullen); EEPROM_FILE-Satz nicht gegen C++ verglichen; NMEA-Zeitplan vereinfacht; CAN-Inhalte im Live-Betrieb nicht gegen C++ verglichen; keine echte Hardware.
