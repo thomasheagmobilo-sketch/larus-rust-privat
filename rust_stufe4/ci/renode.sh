@@ -79,9 +79,10 @@ gesamt|crash|haenger)
 $(sdcmds $IMG)
 sensoren LoadFlight @$SIM/fluege_sensor/synthetisch_sensoren.csv
 sysbus.usart1 CreateFileBackend @$OUT/$1.usart1 true
-$([ $1 = crash ] && echo "include @$SIM/reset/reset.resc")
+$([ $1 != gesamt ] && echo "include @$SIM/reset/reset.resc")
 sysbus Unregister sysbus.usart3
 machine LoadPlatformDescription @$SIM/gnss/gnss_ergaenzung.repl"
+  # haenger: reset.resc bringt das Boot-Alias (Flash ab Adresse 0); ohne es setzt Renodes IWDG-Reset die CPU auf PC=0 ins Leere
   RUN="python \"import sys; sys.path.insert(0,'$R4/sim'); import gnss_check; gnss_check.lauf(monitor, '$SIM/gnss/fluege/synthetisch.csv', 60, 3.0)\""
   LIMIT=1500; run $1 0
   head -30 $OUT/$1.txt
