@@ -1,7 +1,7 @@
 name: ESP32-Firmware (Bau)
 
 # Uebersetzt die ESP32-App (esp-idf-svc, ESP-IDF v5.4.2). Kein Lauf auf Hardware oder im Simulator.
-# Ein Job; teilt die Sperre mit rust_fw, damit nie mehr als 4 Jobs gleichzeitig laufen.
+# Ein Job (Rechnung der gleichzeitigen Jobs: siehe rust_fw.yml).
 on:
   push:
     branches: [main]
@@ -12,7 +12,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: rust-fw-${{ github.ref }}
+  group: esp-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
@@ -28,6 +28,8 @@ jobs:
             ~/.cargo/registry
           key: esp-idf-5.4.2-${{ hashFiles('rust_stufe3/esp/Cargo.lock') }}
       - name: Werkzeuge
+        env:
+          GITHUB_TOKEN: ${{ github.token }}   # nur fuer die Abfragegrenze der GitHub-API (espup)
         run: |
           sudo apt-get update -qq; sudo apt-get install -y -qq libudev-dev python3-venv ninja-build
           curl -fsSL -o "$RUNNER_TEMP/espup" https://github.com/esp-rs/espup/releases/latest/download/espup-x86_64-unknown-linux-gnu

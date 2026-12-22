@@ -102,15 +102,26 @@ extern "C" {
     fn larus_file_unlink(name: *const u8) -> i32;
     fn larus_file_rename(a: *const u8, b: *const u8) -> i32;
 }
+#[cfg(feature = "sd")]
+pub fn rotate_compass(old_angles: &[f32; 3], new_angles: &[f32; 3]) {
+    let mut s = larus_algo::nav_misc::ParamStore { mag: read_block(MAG_SENSOR_XFER_MATRIX), ext_mag: None, roll: 0.0, pitch: 0.0, yaw: 0.0 };
+    let before = s.mag;
+    larus_algo::nav_misc::rotate_stored_compass_calibration(old_angles, new_angles, &mut s);
+    if let Some(m) = &s.mag { if s.mag != before { let _ = write_block(MAG_SENSOR_XFER_MATRIX, m); } }
+}
 /// `larus_sensor_config.ini` von der Karte lesen und anwenden; bei Erfolg in `.ini.used` umbenennen (wie uSD_handler.cpp).
 /// Rueckgabe: Datei war vorhanden und vollstaendig angewendet
 #[cfg(feature = "sd")]
 pub fn read_ini_from_sd() -> bool {
     const NAME: &[u8] = b"larus_sensor_config.ini\0";
     if unsafe { larus_ini_open(NAME.as_ptr()) } != 0 { return false; }
+    let angles = || Some([read(1)?, read(2)?, read(3)?]);
+    let old_angles = angles();
     let used = ini::read_init_file(|| { let c = unsafe { larus_ini_getc() }; if c < 0 { None } else { Some(c as u8) } },
                                    &mut |id| read(id), &mut |id, v| write(id, v));
     unsafe { larus_ini_close(); }
+    // neue Einbaulage: die gespeicherte Kompass-Matrix muss mitdrehen (uSD_handler.cpp)
+    if let (Some(a), Some(b)) = (old_angles, angles()) { rotate_compass(&a, &b); }
     if used {
         unsafe { larus_file_unlink(b"larus_sensor_config.ini.used\0".as_ptr()); larus_file_rename(NAME.as_ptr(), b"larus_sensor_config.ini.used\0".as_ptr()); }
     }

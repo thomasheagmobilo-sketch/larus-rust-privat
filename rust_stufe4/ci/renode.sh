@@ -97,7 +97,7 @@ machine LoadPlatformDescription @$SIM/gnss/gnss_ergaenzung.repl"
   LIMIT=1500; run $1 0
   head -30 $OUT/$1.txt
   # Renode gibt Werte hexadezimal aus
-  awk '/^SYM /{n=$2; getline; print n" "$1}' $OUT/$1.log | while read n v; do echo "$n=$((v))"; done | tee $OUT/$1.werte
+  grep -v '^EREIGNIS' $OUT/$1.log | awk '/^SYM /{n=$2; getline; print n" "$1}' | while read n v; do echo "$n=$((v))"; done | tee $OUT/$1.werte
   grep -E "^GNSS" $OUT/$1.log
   val() { grep "^$1=" $2 | cut -d= -f2; }
   W=$OUT/$1.werte

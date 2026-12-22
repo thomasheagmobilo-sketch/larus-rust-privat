@@ -227,6 +227,13 @@ pub fn calibration_selftest(chk: &mut dyn FnMut(bool, &str)) {
     crate::config::reopen();
     let h = FwHost::load();
     chk(h.store.mag == Some(m) && h.store.ext_mag.is_none() && h.acc_calibration() == Some(a), "Kalibrierung nach Neustart");
+    let (a, b) = ([0.0f32; 3], [0.0f32, 0.0, core::f32::consts::FRAC_PI_2]);
+    crate::config::rotate_compass(&a, &b);
+    let r = FwHost::load().store.mag.unwrap_or([0.0; 12]);
+    chk((r[0] - m[0]).abs() > 0.05, "Einbaulage per ini dreht die Kompass-Matrix");
+    crate::config::rotate_compass(&b, &a);
+    let r = FwHost::load().store.mag.unwrap_or([0.0; 12]);
+    chk(r.iter().zip(m.iter()).all(|(x, y)| (x - y).abs() < 1e-5), "zurueckgedreht wie vorher");
     let blocked = || unsafe { system_state } & HORIZON_NOT_AVAILABLE != 0;
     let date = |y: u8, mo: u8, d: u8, fix: u8| unsafe { let c = &mut (*(&raw mut coordinates)).0; c[36] = y; c[37] = mo; c[38] = d; c[43] = fix; };
     date(0, 0, 0, 0); report_horizon_availability(); chk(blocked(), "Horizont gesperrt ohne Fix");

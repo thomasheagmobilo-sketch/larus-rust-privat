@@ -1,6 +1,6 @@
 name: Rust-Firmware fw4 (Bau, Host-Vergleiche, Renode)
 
-# Hoechstens 3 Jobs hier + 1 Job "basis" des Pruefstands = 4 gleichzeitig.
+# Hoechstens 2 Jobs hier + 1 Job "basis" des Pruefstands + 1 Job ESP32-Bau = 4 gleichzeitig.
 on:
   push:
     branches: [main]
@@ -54,7 +54,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     strategy:
-      max-parallel: 3
+      max-parallel: 2
       fail-fast: false
       matrix:
         gruppe: ["can nmea cfg log gesamt", "stoerung crash haenger", "zyklus"]
