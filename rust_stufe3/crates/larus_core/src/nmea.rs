@@ -29,6 +29,7 @@ pub trait NmeaIo {
     fn read(&mut self, h: usize) -> u8;
     fn send(&mut self, h: usize, data: &[u8]) -> Result<usize, SendErr>;
     fn set_timeout(&mut self, h: usize, ms: u32);
+    /// SO_KEEPALIVE, TCP_KEEPIDLE=10, TCP_KEEPINTVL=5, TCP_KEEPCNT=3.
     fn keep_alive(&mut self, h: usize);
     fn bt_begin(&mut self, name: &str) -> bool;
     fn bt_end(&mut self);
@@ -36,8 +37,10 @@ pub trait NmeaIo {
     fn bt_available(&mut self) -> usize;
     fn bt_read(&mut self) -> u8;
     /// In den Sende-Ringpuffer (nicht blockierend).
-    fn bt_send(&mut self, data: &[u8]);
-    fn bt_start_tx_task(&mut self);
+    /// Blockierendes/asynchrones Schreiben an den Bluetooth-Client (macht `bt_tx_step`).
+    fn bt_write(&mut self, data: &[u8]);
+    /// Socket-Handle freigeben, ohne `stop()` (wie das Ueberschreiben eines `WiFiClient`).
+    fn release(&mut self, h: usize);
 }
 
 pub struct NmeaBridge {
@@ -56,6 +59,7 @@ pub struct NmeaBridge {
     bt_running: bool,
     bt_last_start_ms: u32,
     bt_name: String,
+    bt_ring: std::collections::VecDeque<u8>,
 }
 
 impl NmeaBridge {
@@ -64,7 +68,7 @@ impl NmeaBridge {
             client: [[None; MAX_CLIENTS]; NUM_COM], progress_ms: [[0; MAX_CLIENTS]; NUM_COM], blocked: [[false; MAX_CLIENTS]; NUM_COM],
             cut: [[false; MAX_CLIENTS]; NUM_COM], mid_line: [[false; MAX_CLIENTS]; NUM_COM], port_mid_line: [false; NUM_COM],
             uart_first_ms: [0; NUM_COM], uart_to_net: [[0; BUFFER_SIZE]; NUM_COM], uart_to_net_len: [0; NUM_COM],
-            net_to_uart: [0; BUFFER_SIZE], first_slot: [0; NUM_COM], bt_requested: false, bt_running: false, bt_last_start_ms: 0, bt_name: String::new(),
+            net_to_uart: [0; BUFFER_SIZE], first_slot: [0; NUM_COM], bt_requested: false, bt_running: false, bt_last_start_ms: 0, bt_name: String::new(), bt_ring: std::collections::VecDeque::new(),
         }
     }
 
@@ -85,8 +89,19 @@ impl NmeaBridge {
         for num in 0..NUM_COM { for slot in 0..MAX_CLIENTS { if self.slot_up(io, num, slot) { self.stop_slot(io, num, slot); } } }
         self.bt_name = device_name.chars().take(32).collect();
         self.bt_requested = true;
-        io.bt_start_tx_task();
+        self.bt_ring.clear();
         self.try_start_bluetooth(io, now);
+    }
+
+    /// Der `btTxTask` des Originals: bis zu `budget` Bloecke aus dem Ring zum Bluetooth-Client schreiben.
+    /// (Auf dem ESP laeuft das in der Hauptschleife; `esp_spp_write` blockiert nicht.)
+    pub fn bt_tx_step<I: NmeaIo>(&mut self, io: &mut I, budget: usize) {
+        for _ in 0..budget {
+            if self.bt_ring.is_empty() { break; }
+            let n = self.bt_ring.len().min(BUFFER_SIZE);
+            let data: Vec<u8> = self.bt_ring.drain(..n).collect();
+            if self.bt_running && io.bt_has_client() { io.bt_write(&data); }
+        }
     }
 
     fn handle_bluetooth_bridge<I: NmeaIo>(&mut self, io: &mut I, now: u32) {
@@ -108,7 +123,8 @@ impl NmeaBridge {
             let len = self.uart_to_net_len[num];
             let data = self.uart_to_net[num];
             io.uart_write(1, &data[..len]);
-            if self.bt_running && io.bt_has_client() { io.bt_send(&data[..len]); }
+            // xRingbufferSend(..., 0): passt der Block nicht mehr hinein, wird er verworfen
+            if self.bt_running && io.bt_has_client() && self.bt_ring.len() + len <= BT_TX_RINGBUF_SIZE { self.bt_ring.extend(data[..len].iter().copied()); }
         }
     }
 
@@ -170,7 +186,7 @@ impl NmeaBridge {
             if reject {
                 if let Some(h) = io.accept(num) { io.stop(h); }
             } else {
-                if self.client[num][used].is_some() { self.stop_slot(io, num, used); }
+                if self.slot_up(io, num, used) { self.stop_slot(io, num, used); } else if let Some(h) = self.client[num][used].take() { io.release(h); }
                 self.client[num][used] = io.accept(num);
                 if let Some(h) = self.client[num][used] { io.set_timeout(h, 400); }
                 self.progress_ms[num][used] = now;

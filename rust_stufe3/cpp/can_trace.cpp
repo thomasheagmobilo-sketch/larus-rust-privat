@@ -51,18 +51,23 @@ int main (int argc, char **argv)
       if (k < 20) { unsigned n = 28 + r.below (10); o.clear (); for (unsigned i = 0; i < n; ++i) o += (char) ('A' + r.below (26)); return; }
       o.clear (); unsigned n = r.below (6); for (unsigned i = 0; i < n; ++i) o += (char) r.below (256);
     };
+  size_t known_before = 0;
+  double sendp = r.chance (0.5) ? 0.02 : 0.15;
   for (int op = 0; op < nops; ++op)
     {
-      g_clock_us += r.chance (0.1) ? 1000ull * r.below (7000) : 1000ull * r.below (30);
-      if (r.chance (0.08)) ++g_pending;
+      { static const unsigned bnd[] = {10, 1000, 5000, 4999}; if (r.chance (0.2)) g_clock_us += 1000ull * bnd[r.below (4)]; else g_clock_us += r.chance (0.1) ? 1000ull * r.below (7000) : 1000ull * r.below (30); }
+      if (r.chance (0.08)) { ++g_pending; }
+      size_t known_prev = known_before; known_before = g_socks.size ();
       for (size_t i = 0; i < g_socks.size (); ++i)
         {
           Sock &s = g_socks[i]; if (s.stopped) continue;
+          if (i >= known_prev) { if (r.chance (0.6)) { s.rx.push_back ('O'); s.rx.push_back ('\r'); } if (r.chance (0.3)) { s.rx.push_back ('Z'); s.rx.push_back ('1'); s.rx.push_back ('\r'); } }
+          if (r.chance (0.03)) { for (unsigned j = 0; j < 190; ++j) { const char *t = "t1232AABB\r"; for (const char *q = t; *q; ++q) s.rx.push_back ((uint8_t) *q); } }
           if (r.chance (0.35)) { unsigned n = r.below (4); for (unsigned j = 0; j < n; ++j) { std::string c; gen_cmd (c); for (char ch : c) s.rx.push_back ((uint8_t) ch); if (r.chance (0.9)) s.rx.push_back ('\r'); if (r.chance (0.1)) s.rx.push_back ('\n'); } }
           if (r.chance (0.02)) { for (unsigned j = 0; j < 4500; ++j) s.rx.push_back ('t'); }
           if (r.chance (0.04)) s.peer_closed = true;
           if (r.chance (0.02)) s.conn = false;
-          if (r.chance (0.15)) { s.send_mode = r.chance (0.5) ? 0 : (int) r.below (8); s.partial = r.below (100); }
+          if (r.chance (sendp)) { s.send_mode = r.chance (0.4) ? 0 : (r.chance (0.5) ? 2 : (int) r.below (8)); s.partial = r.below (100); }
         }
       PR ("CALL tick %llu %d\n", (unsigned long long) g_clock_us, g_pending);
       handleCanBridge ();

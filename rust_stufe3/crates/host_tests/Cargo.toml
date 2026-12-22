@@ -18,3 +18,6 @@ path = "src/bin/wifi_replay.rs"
 [[bin]]
 name = "can_replay"
 path = "src/bin/can_replay.rs"
+[[bin]]
+name = "nmea_replay"
+path = "src/bin/nmea_replay.rs"

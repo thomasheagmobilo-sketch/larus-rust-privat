@@ -38,6 +38,27 @@ void Mock::init (uint64_t seed, double fp)
   if (rng.chance (0.4)) files.push_back ({"log with space.lrsx", rng.below (9000)});
   if (rng.chance (0.4)) files.push_back ({"\xc3\xbc" "bung_\xff.lrsx", rng.below (9000)});
   if (rng.chance (0.5)) files.push_back ({"a_name_that_is_longer_than_forty_seven_chars_xyz.lrsx", rng.below (9000)});
+  if (rng.chance (0.3)) files.push_back ({"we\"ird.lrsx", rng.below (9000)});
+  if (rng.chance (0.2)) files.push_back ({"ctl\x01name.lrsx", rng.below (9000)});
+  dl_torture = rng.chance (0.2);
+  if (dl_torture) for (auto &f : files) if (rng.chance (0.5)) f.size = 20000 + rng.below (60000);
+  if (rng.chance (0.3))
+    { // JSON-Listenlaenge gezielt auf 1023/1024/1025 Byte bringen (Grenze des Stromstarts im Web-Server)
+      auto dig = [] (uint32_t v) { unsigned d = 1; while (v >= 10) { v /= 10; ++d; } return d; };
+      unsigned T = 1023 + rng.below (3); std::vector<MockFile> cr; unsigned cum = 1; bool ok = false;
+      for (unsigned idx = 0; idx < 40 && ! ok; ++idx)
+        {
+          uint32_t sz = rng.chance (0.3) ? rng.below (10) : rng.below (900000); uint32_t d = 0x5A21 + (idx & 31), t = 0x6000 + idx;
+          int fixed = (idx > 0) + 41 + dig (sz) + dig (d) + dig (t); int avail = (int) T - (int) cum - fixed;
+          int L;
+          if (avail >= 1 && avail <= 47) { L = avail; ok = true; }
+          else if (avail > 47) { int fn = 1 + 41 + 6 + 5 + 5; L = std::min (47, avail - fn - 1); if (L < 1) break; }
+          else break;
+          std::string nm = "f" + std::to_string (idx) + "_"; while ((int) nm.size () < L) nm += 'a'; nm.resize (L);
+          cr.push_back ({nm, sz}); cum += fixed + L;
+        }
+      if (ok) { files = cr; if (rng.chance (0.7)) files.push_back ({"tail.lrsx", 5}); }
+    }
   n = rng.below (6);
   for (unsigned i = 0; i < n; ++i) { char b[32]; snprintf (b, sizeof b, "ROOT%02u.TXT", i); rootfiles.push_back ({b, rng.below (9000)}); }
   logging_active = rng.chance (0.3); airborne = rng.chance (0.1); sd_present = ! rng.chance (0.08);
@@ -96,6 +117,7 @@ void Mock::process_header ()
   cur_type = h[0]; cur_seq = rd32 (h + 4); cur_len = rd32 (h + 8);
   uint16_t hc = (uint16_t) (h[12] | (h[13] << 8));
   if (cur_type == WLAN_FRAME_DOWNLOAD_CHUNK_REQUEST && rng.chance (fault_p)) fault = 13 + (int) rng.below (2);
+  if (cur_type == WLAN_FRAME_DOWNLOAD_CHUNK_REQUEST && dl_torture && rng.chance (0.3)) fault = 4;
   cur_trailer = (cur_type == WLAN_FRAME_UPLOAD_CHUNK || cur_type == WLAN_FRAME_CAN_EXCHANGE);
   bool bad = (wlan_link_crc16_ccitt (h, 12) != hc);
   if (fault == 11) bad = true;
@@ -194,8 +216,8 @@ void Mock::build_response ()
       if (crc_nack_left > 0) { --crc_nack_left; nack (WLAN_NACK_PAYLOAD_CRC); break; }
       if (trailer_bad) { nack (WLAN_NACK_PAYLOAD_CRC); break; }
       if (cur_len < 4 || cur_len != 4 + 20u * (uint32_t) (pl[0] | (pl[1] << 8))) { nack (WLAN_NACK_BAD_REQUEST); break; }
-      { unsigned n = rng.below (6) == 0 ? rng.below (129) : rng.below (4); le16 (p, (uint16_t) n); p.push_back (rng.below (4) == 0 ? 1 : 0); p.push_back (0);
-        le32 (p, rng.below (3)); le16 (p, pl[0] | (pl[1] << 8)); le16 (p, rng.below (2));
+      { unsigned n = rng.below (6) == 0 ? rng.below (129) : (rng.below (5) == 0 ? 100 + rng.below (29) : rng.below (4)); le16 (p, (uint16_t) n); { static const uint8_t sts[] = {0, 0, 0, 1, 4, 5, 8, 0x10, 0x20, 0x0D}; p.push_back (rng.below (4) == 0 ? sts[rng.below (sizeof sts)] : 0); } p.push_back (0);
+        le32 (p, rng.below (3)); { unsigned sent_n = pl[0] | (pl[1] << 8); le16 (p, sent_n); le16 (p, rng.below (sent_n + 3)); }
         for (unsigned i = 0; i < n; ++i) { le32 (p, rng.next ()); le32 (p, rng.below (0x900)); p.push_back (rng.below (9)); p.push_back (rng.below (2)); p.push_back (0); p.push_back (0); for (int k = 0; k < 8; ++k) p.push_back (rng.below (256)); }
         type = WLAN_FRAME_DATA; }
       break;

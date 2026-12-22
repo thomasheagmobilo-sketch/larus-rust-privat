@@ -66,7 +66,7 @@ int main (int argc, char **argv)
     {
       uint32_t k = r.below (20);
       if (k < 14)
-        { uint64_t dt = r.chance (0.1) ? 1000ull * r.below (400000) : (r.chance (0.3) ? 1000ull * r.below (70000) : 1000ull * r.below (3000));
+        { static const unsigned bnd[] = {1, 8000, 10000, 15000, 60000, 300000, 299999}; uint64_t dt = r.chance (0.2) ? 1000ull * bnd[r.below (7)] : r.chance (0.1) ? 1000ull * r.below (400000) : (r.chance (0.3) ? 1000ull * r.below (70000) : 1000ull * r.below (3000));
           if (r.chance (0.1)) g_env.net_up = ! g_env.net_up;
           if (r.chance (0.3)) g_env.stations = r.below (3);
           if (r.chance (0.3)) g_env.next_connect_ms = cm ();

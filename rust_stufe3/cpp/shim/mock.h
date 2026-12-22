@@ -21,6 +21,7 @@ struct Mock
   std::vector<uint8_t> req;     // empfangene Bytes dieser Anfrage
   std::vector<uint8_t> resp; size_t resp_pos = 0;
   uint8_t cur_type = 0; uint32_t cur_seq = 0, cur_len = 0; bool cur_trailer = false;
+  bool dl_torture = false;
   int fault = 0; int crc_nack_left = 0; int spi_calls = 0, spi_err_at = -1;
   uint32_t up_expected = 0; bool up_open = false; uint32_t up_total = 0, up_crc = 0;
   std::string dl_name; bool dl_open = false; uint32_t dl_size = 0, dl_expected = 0;

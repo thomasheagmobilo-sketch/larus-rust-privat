@@ -42,7 +42,7 @@ jobs:
         working-directory: rust_stufe3
         run: |
           cargo test --release -j 4
-          for s in can client web wifi; do
+          for s in can client web wifi nmea; do
             ./run_${s}_diff.sh 1 20 | tee -a ../diff_stufe3.txt
           done
           ! grep -E "mit Abweichung: [1-9]" ../diff_stufe3.txt

@@ -1,0 +1,38 @@
+CLIENT_EVICT_MS: u32 = 2000|||CLIENT_EVICT_MS: u32 = 2001
+CLIENT_STALL_MS: u32 = 5000|||CLIENT_STALL_MS: u32 = 4999
+UART_COLLECT_MS: u32 = 40|||UART_COLLECT_MS: u32 = 41
+UART_NO_LINE_MS: u32 = 200|||UART_NO_LINE_MS: u32 = 199
+BT_START_RETRY_MS: u32 = 30000|||BT_START_RETRY_MS: u32 = 29999
+BT_TX_RINGBUF_SIZE: usize = 4096|||BT_TX_RINGBUF_SIZE: usize = 4095
+if room < 82 { continue; }|||if room < 81 { continue; }
+n < BUFFER_SIZE - 1 && n < room|||n < BUFFER_SIZE && n < room
+self.first_slot[num] = (self.first_slot[num] + 1) % MAX_CLIENTS;|||self.first_slot[num] = self.first_slot[num];
+self.progress_ms[num][used] = now;|||
+self.blocked[num][used] = false;|||
+self.cut[num][used] = false;|||
+self.mid_line[num][used] = false;|||
+io.keep_alive(h);|||
+io.set_timeout(h, 400);|||
+if had == 0 { self.uart_first_ms[num] = now; }|||if had == 0 { }
+io.uart_write(1, &d[had..self.uart_to_net_len[num]]);|||io.uart_write(0, &d[had..self.uart_to_net_len[num]]);
+if length == 0 || (!full && now.wrapping_sub(self.uart_first_ms[num]) < UART_COLLECT_MS) { continue; }|||if length == 0 || (now.wrapping_sub(self.uart_first_ms[num]) < UART_COLLECT_MS) { continue; }
+if !full && now.wrapping_sub(self.uart_first_ms[num]) < UART_NO_LINE_MS { continue; }|||if now.wrapping_sub(self.uart_first_ms[num]) < UART_NO_LINE_MS { continue; }
+self.uart_to_net[num][length - 1] != b|||self.uart_to_net[num][0] != b
+self.uart_first_ms[num] = now;\n        }|||}
+data[sent as usize - 1]|||data[0]
+if sent < 0 \|\| (sent as usize) < data.len() { self.cut[num][slot] = true; }|||if sent < 0 { self.cut[num][slot] = true; }
+self.blocked[num][slot] = sent <= 0;|||self.blocked[num][slot] = sent < 0;
+(sent < 0 && err != Some(SendErr::Again)) \|\| now.wrapping_sub(self.progress_ms[num][slot]) > CLIENT_STALL_MS|||(sent < 0) \|\| now.wrapping_sub(self.progress_ms[num][slot]) > CLIENT_STALL_MS
+if sent == 2 { self.mid_line[num][slot] = false; }|||if sent >= 2 { self.mid_line[num][slot] = false; }
+if self.port_mid_line[num] {|||if true {
+(!self.blocked[num][used] \|\| now.wrapping_sub(self.progress_ms[num][used]) < CLIENT_EVICT_MS)|||(!self.blocked[num][used])
+if (self.blocked[num][slot] && !self.blocked[num][used])|||if (!self.blocked[num][slot] && self.blocked[num][used])
+now.wrapping_sub(self.progress_ms[num][slot]) > now.wrapping_sub(self.progress_ms[num][used])|||now.wrapping_sub(self.progress_ms[num][slot]) < now.wrapping_sub(self.progress_ms[num][used])
+if self.slot_up(io, num, used) { self.stop_slot(io, num, used); } else if|||if false { self.stop_slot(io, num, used); } else if
+self.bt_name = device_name.chars().take(32).collect();|||self.bt_name = device_name.chars().take(33).collect();
+if !self.bt_running && now.wrapping_sub(self.bt_last_start_ms) >= BT_START_RETRY_MS|||if !self.bt_running && now.wrapping_sub(self.bt_last_start_ms) > BT_START_RETRY_MS
+if !self.bt_running { io.bt_end(); }|||
+io.uart_write(1, &buf[..n]);\n            io.uart_write(2, &buf[..n]);|||io.uart_write(1, &buf[..n]);
+self.bt_ring.len() + len <= BT_TX_RINGBUF_SIZE|||self.bt_ring.len() + len < BT_TX_RINGBUF_SIZE
+let n = self.bt_ring.len().min(BUFFER_SIZE);|||let n = self.bt_ring.len().min(BUFFER_SIZE - 1);
+if self.bt_running && io.bt_has_client() { io.bt_write(&data); }|||if io.bt_has_client() { io.bt_write(&data); }
