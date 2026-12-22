@@ -59,11 +59,15 @@ pub fn init() -> bool {
     if command(7, rca << 16, 1).is_err() { return false; }
     if command(55, rca << 16, 1).is_err() { return false; }
     if command(6, 2, 1).is_err() { return false; }          // 4-Bit-Bus
-    wr(CLKCR, (1 << 8) | (1 << 11));                          // CLKEN, WIDBUS = 4 Bit, volle Taktrate
+    wr(CLKCR, 4 | (1 << 8) | (1 << 11));                      // 48/(4+2) = 8 MHz wie MX_SDIO_SD_Init, CLKEN, WIDBUS = 4 Bit
     if command(16, 512, 1).is_err() { return false; }
     unsafe { READY = true; SD_STATUS = 1; }
     true
 }
+
+/// DCRCFAIL, DTIMEOUT, TXUNDERR, RXOVERR, STBITERR: der Block ist nicht gueltig uebertragen
+const DATA_ERR: u32 = (1 << 1) | (1 << 3) | (1 << 4) | (1 << 5) | (1 << 9);
+fn data_error() -> bool { if rd(STA) & DATA_ERR != 0 { wr(DCTRL, 0); wr(ICR, 0x5FF); true } else { false } }
 
 fn addr(sector: u32) -> u32 { if unsafe { SDHC } { sector } else { sector * 512 } }
 
@@ -73,11 +77,12 @@ fn read_block(sector: u32, out: &mut [u8]) -> bool {
     if command(17, addr(sector), 1).is_err() { return false; }
     let t = millis();
     for i in 0..128 {
-        while rd(STA) & (1 << 21) == 0 { if millis().wrapping_sub(t) > 500 { return false; } }
+        while rd(STA) & (1 << 21) == 0 { if data_error() { return false; } if millis().wrapping_sub(t) > 500 { return false; } }
         let w = rd(FIFO);
         out[4 * i..4 * i + 4].copy_from_slice(&w.to_le_bytes());
     }
-    while rd(STA) & (1 << 10) == 0 { if millis().wrapping_sub(t) > 500 { return false; } }
+    while rd(STA) & (1 << 10) == 0 { if data_error() { return false; } if millis().wrapping_sub(t) > 500 { return false; } }
+    if data_error() { return false; }
     wr(ICR, 0x5FF);
     true
 }
@@ -87,10 +92,11 @@ fn write_block(sector: u32, data: &[u8]) -> bool {
     wr(DCTRL, 1 | (9 << 4));                   // DTEN, Richtung Host->Karte
     let t = millis();
     for i in 0..128 {
-        while rd(STA) & (1 << 14) == 0 && rd(STA) & (1 << 18) == 0 { if millis().wrapping_sub(t) > 500 { return false; } }
+        while rd(STA) & (1 << 14) == 0 && rd(STA) & (1 << 18) == 0 { if data_error() { return false; } if millis().wrapping_sub(t) > 500 { return false; } }
         wr(FIFO, u32::from_le_bytes([data[4 * i], data[4 * i + 1], data[4 * i + 2], data[4 * i + 3]]));
     }
-    while rd(STA) & (1 << 10) == 0 { if millis().wrapping_sub(t) > 500 { return false; } }
+    while rd(STA) & (1 << 10) == 0 { if data_error() { return false; } if millis().wrapping_sub(t) > 500 { return false; } }
+    if data_error() { return false; }
     wr(ICR, 0x5FF);
     // Programmierzeit der Karte abwarten (CMD13, Zustand "tran"). Zeitlimit nach SD-Spezifikation (Schreib-Busy SDHC 250 ms,
     // SDXC 500 ms). Vorher 1000 Abfragen: bei 24 MHz dauert CMD13 samt Antwort nur ca. 7 us -> nach ca. 7-10 ms "Fehler",

@@ -15,6 +15,16 @@ pub struct InternalFlash;
 
 impl InternalFlash {
     fn unlock(&self) { if rd(CR) & (1 << 31) != 0 { wr(KEYR, 0x4567_0123); wr(KEYR, 0xCDEF_89AB); } }
+    /// alte Fehlerbits loeschen: sonst meldet der naechste Zugriff einen Fehler von vorher (und PG startet nicht)
+    fn clear_errors(&self) { wr(SR, ERR_MASK | 1); }
+    /// wie FLASH_FlushCaches der HAL nach dem Loeschen: sonst liefert der Datencache noch den alten Sektorinhalt
+    fn flush_caches(&self) {
+        let acr = rd(FLASH_R);
+        wr(FLASH_R, acr & !(3 << 9));
+        wr(FLASH_R, (acr & !(3 << 9)) | (3 << 11));
+        wr(FLASH_R, acr & !(3 << 9) & !(3 << 11));
+        wr(FLASH_R, acr & !(3 << 11));
+    }
     fn lock(&self) { wr(CR, rd(CR) | (1 << 31)); }
     fn wait(&self) -> Result<(), FlashError> {
         let mut n = 0u32;
@@ -29,6 +39,7 @@ impl Flash for InternalFlash {
     fn read(&self, word: usize) -> u32 { rd(BASE + 4 * word as u32) }
     fn program(&mut self, word: usize, value: u32) -> Result<(), FlashError> {
         self.unlock();
+        self.clear_errors();
         wr(CR, (2 << 8) | 1);               // PSIZE = 32 Bit, PG
         wr(BASE + 4 * word as u32, value);
         let r = self.wait();
@@ -38,11 +49,13 @@ impl Flash for InternalFlash {
     }
     fn erase_page(&mut self, page: usize) -> Result<(), FlashError> {
         self.unlock();
+        self.clear_errors();
         let sector = if page == 0 { 10 } else { 11 };
         wr(CR, (2 << 8) | (1 << 1) | (sector << 3));    // SER, SNB
         wr(CR, rd(CR) | (1 << 16));                      // STRT
         let r = self.wait();
         wr(CR, rd(CR) & !((1 << 1) | (0xF << 3)));
+        self.flush_caches();
         self.lock();
         r
     }

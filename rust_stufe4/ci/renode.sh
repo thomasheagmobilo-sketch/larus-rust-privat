@@ -1,5 +1,5 @@
 #!/bin/bash
-# Renode-Laeufe fuer fw4. Aufruf aus rust_stufe4: SIM=<larus-sim-privat> RENODE=<renode> ci/renode.sh can|nmea|cfg|log|gesamt|crash|haenger|zyklus
+# Renode-Laeufe fuer fw4. Aufruf aus rust_stufe4: SIM=<larus-sim-privat> RENODE=<renode> ci/renode.sh can|nmea|cfg|log|gesamt|crash|haenger|stoerung|zyklus
 # Plattform-Modelle (Sensoren, SD, GNSS) kommen aus larus-sim-privat (vorher dort ci/pfade.sh).
 # Laeuft in einer frischen Arbeitskopie (CI): out/ ist leer.
 set -u
@@ -64,26 +64,36 @@ log)
   mcopy -o -i $IMG ::logger/260101_120000.lrsx $OUT/log_rs.lrsx; mcopy -o -i $IMG ::261220_113059.CRASHDUMP $OUT/crash_rs.txt
   cmp $OUT/log_rs.lrsx $B/log_cpp.lrsx; chk ".lrsx == Original-C++" $?
   cmp $OUT/crash_rs.txt $B/crash_cpp.txt; chk "Absturzbericht == Original-Textformat" $? ;;
-gesamt|crash|haenger)
+gesamt|crash|haenger|stoerung)
   cargo build -j 4 --release -q -p host --bin lrsx_check
   IMG=$OUT/sd_$1.img; sdcard $IMG
   printf 'Vario_TC = 3\r\n' > $OUT/t.ini; mcopy -o -i $IMG $OUT/t.ini ::larus_sensor_config.ini
   # vorhandenes Log mit dem Namen, den die Firmware beim ersten Fix waehlt (synthetischer Flug 20.06.26 10:00:00): darf nicht ueberschrieben werden
   VORHER=260620_100000.lrsx
+  if [ $1 = stoerung ]; then
+    # Flugzeit s: Ausfaelle einspeisen, dazwischen Werte ablesen ("SYM name" + Wert)
+    rd() { printf '%s:echo "SYM %s";%s:sysbus ReadDoubleWord %s;' $1 $2 $1 $3; }
+    E=$OUT/gesamt.elf; ELF=$E; C=$(sym coordinates); ST=$(sym system_state); CY=$(sym CYCLES)
+    # 5 s: ein Stoerbyte vor dem GNSS-Rahmen; MS5611 fehlt beim Start und kommt bei 12 s; 14-16 s Pitot-Fehler;
+    # 20-24 s IMU-Ausfall; 30-33 s kein Fix (im Startlauf, also mit Geschwindigkeit)
+    export EREIGNISSE="5:sysbus.usart3 WriteChar 0x55;$(rd 11 ZYKLEN_OHNE_MS $CY)$(rd 11 STATUS_OHNE_MS $ST)12:sensoren Ms5611Present true;$(rd 14 STATUS_MIT_MS $ST)14:sensoren PitotValid false;$(rd 14.2 STATUS_PITOT_200MS $ST)$(rd 15.8 STATUS_PITOT_AUS $ST)16:sensoren PitotValid true;$(rd 17 STATUS_PITOT_AN $ST)20:sensoren MtiPresent false;24:sensoren MtiPresent true;$(rd 29.5 STATUS_SPAET $ST)$(rd 29.8 VN_FIX $((C+20)))$(rd 29.8 VE_FIX $((C+24)))30:fixoff;$(rd 32 VN_KEIN_FIX $((C+20)))$(rd 32 VE_KEIN_FIX $((C+24)))$(rd 32 HOEHE_KEIN_FIX $((C+16)))33:fixon"
+  fi
   [ $1 = gesamt ] && { printf 'VORHER-LOG, darf nicht ueberschrieben werden\n' > $OUT/vorher.lrsx; mcopy -o -i $IMG $OUT/vorher.lrsx ::logger/$VORHER; }
   ELF=$OUT/gesamt.elf; [ $1 = crash ] && ELF=$OUT/crashinject.elf; [ $1 = haenger ] && ELF=$OUT/hanginject.elf
   export NM_FILE=$OUT/$1.nm; arm-none-eabi-nm $ELF > $NM_FILE
-  SYMS="CYCLES RESTARTS STACK_USED_MAX STACK_FREE_MIN SDLOG_BYTES SDLOG_ERRORS SDLOG_MAX_MS CAN_SENT CAN_DROPPED CFG_WRITES ARENA_PEAK LAST_CRASH_KIND GNSS_ERRORS"
+  SYMS="CYCLES RESTARTS STACK_USED_MAX STACK_FREE_MIN SDLOG_BYTES SDLOG_ERRORS SDLOG_MAX_MS CAN_SENT CAN_DROPPED CAN_QUEUE_PEAK CAN_BUS_ERRORS NMEA_BUSY COMPASS_CALCULATIONS CFG_WRITES ARENA_PEAK LAST_CRASH_KIND GNSS_ERRORS"
   POST=$(for s in $SYMS; do a=$(sym $s); [ -n "$a" ] && printf 'echo "SYM %s"\nsysbus ReadDoubleWord %s\n' $s $a; done)
   EXTRA="$CANHUB
 $(sdcmds $IMG)
 sensoren LoadFlight @$SIM/fluege_sensor/synthetisch_sensoren.csv
 sysbus.usart1 CreateFileBackend @$OUT/$1.usart1 true
-$([ $1 != gesamt ] && echo "include @$SIM/reset/reset.resc")
+sysbus.usart2 CreateFileBackend @$OUT/$1.usart2 true
+$([ $1 = stoerung ] && echo 'sensoren Ms5611Present false')
+$([ $1 = crash -o $1 = haenger ] && echo "include @$SIM/reset/reset.resc")
 sysbus Unregister sysbus.usart3
 machine LoadPlatformDescription @$SIM/gnss/gnss_ergaenzung.repl"
   # haenger: reset.resc bringt das Boot-Alias (Flash ab Adresse 0); ohne es setzt Renodes IWDG-Reset die CPU auf PC=0 ins Leere
-  RUN="python \"import sys; sys.path.insert(0,'$R4/sim'); import gnss_check; gnss_check.lauf(monitor, '$SIM/gnss/fluege/synthetisch.csv', 60, 3.0)\""
+  RUN="python \"import sys; sys.path.insert(0,'$R4/sim'); import gnss_check; gnss_check.lauf(monitor, '$SIM/gnss/fluege/synthetisch.csv', ${FLUG:-60}, 3.0)\""
   LIMIT=1500; run $1 0
   head -30 $OUT/$1.txt
   # Renode gibt Werte hexadezimal aus
@@ -98,12 +108,32 @@ machine LoadPlatformDescription @$SIM/gnss/gnss_ergaenzung.repl"
     [ "$starts" -ge 2 ]; chk "IWDG startet nach Haenger neu ($starts Starts)" $?
     exit $FAIL
   fi
+  if [ $1 = stoerung ]; then
+    bit() { [ $(( $(val $1 $W) & $2 )) -ne 0 ]; }
+    [ "$starts" = 1 ]; chk "kein Neustart ($starts Start)" $?
+    c=$(val ZYKLEN_OHNE_MS $W); [ "${c:-0}" -gt 900 ]; chk "ohne MS5611 laeuft alles weiter (${c:-0} Zyklen bei 14 s)" $?
+    ! bit STATUS_OHNE_MS 0x80 && bit STATUS_MIT_MS 0x80; chk "MS5611 wird nach dem Ausfall im Betrieb wieder aufgenommen" $?
+    bit STATUS_PITOT_200MS 0x200; chk "Pitot: 200 ms Stoerung gelten noch nicht als Ausfall" $?
+    ! bit STATUS_PITOT_AUS 0x200 && bit STATUS_PITOT_AN 0x200; chk "Pitot: Ausfall gemeldet und behoben" $?
+    bit STATUS_SPAET 0x10; chk "IMU nach dem Ausfall wieder da" $?
+    r=$(val RESTARTS $W); [ "${r:-0}" -ge 2 ]; chk "IMU-Ausfall fand statt (${r:-0} Anlaeufe)" $?
+    # ohne IMU: zwei RMC-Zeilen ohne PLARV dazwischen (C++ sendet Position und Spannung weiter)
+    tr -d '\r' < $OUT/$1.usart1 | awk -F, '/^\$GPRMC/{if (r && !v) ok=1; r=1; v=0} /^\$PLARV/{v=1} END{exit !ok}'; chk "NMEA-Position laeuft ohne IMU weiter" $?
+    g=$(val GNSS_ERRORS $W); [ "${g:-99}" -le 2 ]; chk "GNSS richtet sich nach einem Stoerbyte wieder aus (${g:-?} Fehler)" $?
+    [ $(( $(val VN_FIX $W) | $(val VE_FIX $W) )) -ne 0 ]; chk "mit Fix Geschwindigkeit ungleich 0" $?
+    [ $(( ($(val VN_KEIN_FIX $W) | $(val VE_KEIN_FIX $W) | $(val HOEHE_KEIN_FIX $W)) & 0x7fffffff )) -eq 0 ]; chk "ohne Fix Geschwindigkeit und Hoehe 0 (report_dead_GNSS)" $?
+    exit $FAIL
+  fi
   [ $1 = gesamt ] && { [ "$starts" = 1 ]; chk "kein Watchdog-Reset im Normalbetrieb ($starts Start)" $?; }
   [ $1 = crash ] || { grep -q "ini angewendet" $OUT/$1.txt; chk "ini von SD angewendet" $?; }
   c=$(val CYCLES $W); [ "${c:-0}" -gt 3000 ]; chk "Zyklen laufen (${c:-0})" $?
   s=$(val SDLOG_BYTES $W); [ "${s:-0}" -gt 100000 ]; chk "Log waechst (${s:-0} Byte)" $?
   e=$(val SDLOG_ERRORS $W); [ "${e:-1}" = 0 ]; chk "keine Schreibfehler" $?
   k=$(val CAN_SENT $W); [ "${k:-0}" -gt 1000 ]; chk "CAN-Rahmen gesendet (${k:-0})" $?
+  k=$(val CAN_DROPPED $W); [ "${k:-1}" = 0 ]; chk "kein CAN-Rahmen verworfen" $?
+  k=$(val NMEA_BUSY $W); [ "${k:-1}" = 0 ]; chk "kein NMEA-Block ausgefallen" $?
+  cmp $OUT/$1.usart1 $OUT/$1.usart2; chk "USART2 sendet dasselbe wie USART1" $?
+  for z in GPRMC GPGGA PLARA PLARB PLARD PLARF PLARV PLARW; do grep -q "^.$z," $OUT/$1.usart1; chk "Zeile $z vorhanden" $?; done
   n=$(grep -c '^\$' $OUT/$1.usart1); [ "$n" -gt 500 ]; chk "NMEA auf USART1 ($n Zeilen)" $?
   mdir -/ -i $IMG :: | tee $OUT/$1.dir
   mkdir -p $OUT/logger_$1; mcopy -o -i $IMG '::logger/*' $OUT/logger_$1/

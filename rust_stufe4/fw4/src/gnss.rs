@@ -19,6 +19,10 @@ static mut RX: [u8; FRAME] = [0; FRAME];
 #[no_mangle] pub static mut GNSS_ERRORS: u32 = 0;
 #[no_mangle] pub static mut GNSS_TIMEOUTS: u32 = 0;
 static mut ARM_MS: u32 = 0;
+static HALF_MS: AtomicU32 = AtomicU32::new(0);
+/// GNSS_driver.cpp: NEXT_PACKET_DELAY bis zum halben Rahmen, danach HALF_DATA_PACKET_TIMEOUT_MS bis zum ganzen
+const NEXT_PACKET_MS: u32 = 250;
+const HALF_PACKET_MS: u32 = 25;
 
 pub fn init() {
     modify(RCC_APB1ENR, 0, 1 << 18);
@@ -37,9 +41,12 @@ fn arm() {
     wr(S1 + 0xC, core::ptr::addr_of!(RX) as u32);           // M0AR
     wr(S1 + 4, FRAME as u32);                               // NDTR
     wr(S1, (4 << 25) | (1 << 10) | (1 << 4) | (1 << 3));    // Kanal 4, MINC, TCIE, HTIE
-    modify(USART3 + 0x14, 0, 1 << 6);                       // CR3.DMAR
     HALF.store(0, Ordering::Relaxed); FULL.store(0, Ordering::Relaxed);
+    // wie HAL_UART_Receive_DMA (__HAL_UART_CLEAR_OREFLAG): SR, dann DR lesen. Sonst liefert ein altes Byte in DR (oder ein
+    // stehendes ORE) sofort eine DMA-Anforderung und der ganze Rahmen ist um 1 Byte verschoben.
+    let _ = rd(USART3); let _ = rd(USART3 + 4);
     modify(S1, 0, 1);                                       // EN
+    modify(USART3 + 0x14, 0, 1 << 6);                       // CR3.DMAR
     unsafe { ARM_MS = millis(); }
 }
 fn abort() { modify(S1, 1, 0); modify(USART3 + 0x14, 1 << 6, 0); }
@@ -47,7 +54,7 @@ fn abort() { modify(S1, 1, 0); modify(USART3 + 0x14, 1 << 6, 0); }
 #[no_mangle]
 pub extern "C" fn DMA1_STREAM1() {
     let lisr = rd(DMA1);
-    if lisr & (1 << 10) != 0 { wr(DMA1 + 8, 1 << 10); HALF.fetch_add(1, Ordering::Relaxed); }
+    if lisr & (1 << 10) != 0 { wr(DMA1 + 8, 1 << 10); HALF_MS.store(millis(), Ordering::Relaxed); HALF.fetch_add(1, Ordering::Relaxed); }
     if lisr & (1 << 11) != 0 { wr(DMA1 + 8, 1 << 11); FULL.fetch_add(1, Ordering::Relaxed); }
     if lisr & ((1 << 9) | (1 << 8) | (1 << 6)) != 0 { wr(DMA1 + 8, (1 << 9) | (1 << 8) | (1 << 6)); }
 }
@@ -76,7 +83,7 @@ pub fn update(data: &[u8; FRAME]) -> u32 {
     c[43] |= fix_flags & 0xC0;
     let lat = (i32_at(p, 28) as f64) * 1e-7f64;
     let lon = (i32_at(p, 24) as f64) * 1e-7f64;
-    let alt = ((i32_at(p, 36) as f32 as f64 * 0.001f32 as f64) as f32).to_le_bytes();
+    let alt = ((i32_at(p, 36) as f64 * 0.001f32 as f64) as f32).to_le_bytes();
     let geo = (((i32_at(p, 32) - i32_at(p, 36)) as f32) * 0.01f32) as i16;
     c[0..8].copy_from_slice(&lat.to_le_bytes());
     c[8..16].copy_from_slice(&lon.to_le_bytes());
@@ -88,8 +95,11 @@ pub fn update(data: &[u8; FRAME]) -> u32 {
     for i in 0..3 { c[20 + 4 * i..24 + 4 * i].copy_from_slice(&((i32_at(p, 48 + 4 * i) as f32) * 0.001f32).to_le_bytes()); }
     c[48..50].copy_from_slice(&geo.to_le_bytes());
     c[50] = p[76]; c[51] = p[77];
-    if fix_flags & 1 == 0 { 1 } else { 0 }
+    if fix_flags & 1 == 0 { report_dead(c); 1 } else { 0 }
 }
+
+/// report_dead_GNSS: ohne gueltigen Fix Geschwindigkeit, Hoehe, Genauigkeit und Fix-Art auf 0
+fn report_dead(c: &mut [u8; 72]) { c[16..36].fill(0); c[43] = 0; }
 
 static mut STATE: u8 = 0;
 /// Aufgabenschritt (jeden 100-Hz-Zyklus aufrufen)
@@ -105,7 +115,10 @@ pub fn poll() {
             STATE = 0;
             return;
         }
-        let limit = if HALF.load(Ordering::Relaxed) == 0 { 250 } else { 275 };
-        if millis().wrapping_sub(ARM_MS) > limit { abort(); GNSS_TIMEOUTS += 1; STATE = 0; }
+        // Die kurze Frist ab dem halben Rahmen richtet einen verschobenen Empfang wieder aus: er laeuft in die Sendepause
+        // zwischen zwei Rahmen. (Vorher 275 ms ab Start: bei 10 Hz nie abgelaufen, die Verschiebung blieb fuer immer.)
+        let expired = if HALF.load(Ordering::Relaxed) == 0 { millis().wrapping_sub(ARM_MS) > NEXT_PACKET_MS }
+                      else { millis().wrapping_sub(HALF_MS.load(Ordering::Relaxed)) > HALF_PACKET_MS };
+        if expired { abort(); GNSS_TIMEOUTS += 1; STATE = 0; }
     }
 }

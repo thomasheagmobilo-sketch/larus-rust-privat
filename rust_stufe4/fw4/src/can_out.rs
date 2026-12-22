@@ -1,6 +1,11 @@
 //! bxCAN (CAN1, PD0 RX / PD1 TX, AF9) wie Drivers/Custom/candriver.cpp: 1 MBit/s (APB1 42 MHz, Prescaler 6, BS1 4, BS2 2, SJW 1),
 //! Normalmodus, Auto-Wiederholung, Filterbank 0: alles mit Standard-ID in FIFO0. Senden ueber den ersten freien Postkasten.
-use crate::hw::{gpio_af, modify, rd, wr, GPIOD, RCC_APB1ENR};
+//! Sendeweg: Software-Warteschlange, geleert vom CAN1_TX-Interrupt (die bxCAN hat nur 3 Postkaesten, ein 10-Hz-Schub 17-21 Rahmen).
+//! Fehlerweg: CAN1_SCE schaltet alles ab, nach 10 s Neuanlauf (candriver.cpp).
+#![allow(static_mut_refs)]
+use crate::hw::{gpio_af, millis, modify, rd, wr, GPIOD, RCC_APB1ENR};
+use core::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use stm32_metapac::Interrupt;
 
 pub const CAN1: u32 = 0x4000_6400;
 pub const CAN2: u32 = 0x4000_6800;
@@ -10,7 +15,7 @@ fn wait(f: impl Fn() -> bool) -> bool { let mut n = 0u32; while !f() { n += 1; i
 /// `loopback` nur fuer Tests (BTR.LBKM). `bank`: Filterbank (CAN1: 0, CAN2: ab 14).
 pub fn init(base: u32, bank: u32, loopback: bool) -> bool {
     modify(RCC_APB1ENR, 0, (1 << 25) | if base == CAN2 { 1 << 26 } else { 0 });
-    if base == CAN1 { gpio_af(GPIOD, 0, 9, false, false); gpio_af(GPIOD, 1, 9, false, false); }
+    if base == CAN1 { gpio_af(GPIOD, 0, 9, false, true); gpio_af(GPIOD, 1, 9, false, true); }
     modify(base, 1 << 1, 0);                              // Sleep verlassen
     if !wait(|| rd(base + 4) & (1 << 1) == 0) { return false; }
     modify(base, 0, 1);                                   // INRQ
@@ -35,7 +40,13 @@ pub fn init(base: u32, bank: u32, loopback: bool) -> bool {
 pub fn send(base: u32, id: u16, dlc: u8, d: &[u8; 8]) -> bool {
     let tsr = base + 8;
     if !wait(|| rd(tsr) & (7 << 26) != 0) { return false; }
-    let mb = (rd(tsr) >> 24) & 3;                          // CODE: naechster freier Postkasten
+    put(base, id, dlc, d)
+}
+/// in einen freien Postkasten legen; false = alle drei belegt
+fn put(base: u32, id: u16, dlc: u8, d: &[u8; 8]) -> bool {
+    let free = (rd(base + 8) >> 26) & 7;
+    if free == 0 { return false; }
+    let mb = free.trailing_zeros();
     let m = base + 0x180 + 0x10 * mb;
     wr(m + 4, dlc as u32);
     wr(m + 8, u32::from_le_bytes([d[0], d[1], d[2], d[3]]));
@@ -81,7 +92,7 @@ pub fn selftest() {
 fn f32_at(b: &[u8; 72], o: usize) -> f32 { f32::from_le_bytes([b[o], b[o + 1], b[o + 2], b[o + 3]]) }
 
 /// Live: aus den Organizer-Ausgaben (comm::state_vector, coordinates, observations) die Rahmen bilden und mit 10 Hz senden.
-/// Fehlt ein freier Postkasten (Bus ohne Gegenstelle), werden die Rahmen verworfen und gezaehlt.
+/// CAN_DROPPED zaehlt verworfene Rahmen (Bus gestoert oder Warteschlange voll).
 #[no_mangle] pub static mut CAN_SENT: u32 = 0;
 #[no_mangle] pub static mut CAN_DROPPED: u32 = 0;
 pub fn cycle(n: u32) {
@@ -101,14 +112,100 @@ pub fn cycle(n: u32) {
         latitude: lat, longitude: lon, msl_altitude: f32_at(b, 16), geo_sep_dm: i16::from_le_bytes([b[48], b[49]]), speed_acc: f32_at(b, 32),
         sats: b[42], fix_type: b[43], rel_ned: [f32_at(b, 52), f32_at(b, 56), f32_at(b, 60)], rel_heading: f32_at(b, 64),
     };
-    super::can_frames::can_output(&x, true, |id, dlc, d| unsafe {
-        if send_nowait(CAN1, id, dlc, d) { CAN_SENT += 1; } else { CAN_DROPPED += 1; }
-    });
+    super::can_frames::can_output(&x, x.system_state & crate::comm::HORIZON_NOT_AVAILABLE == 0, |id, dlc, d| enqueue(id, dlc, d));
+    unsafe {
+        SECOND += 1;
+        if SECOND == 10 { SECOND = 0; heartbeat(); }
+    }
+}
+static mut SECOND: u32 = 0;
+
+/// CAN_heartbeat: einmal je Sekunde Lebenszeichen von Sensor und GNSS sowie die Firmware-Kennung
+fn heartbeat() {
+    let uid = rd(0x1FFF_7A10).to_le_bytes();
+    let mut d = [2, 0, 0, 0, uid[0], uid[1], uid[2], uid[3]];
+    enqueue(0x520, 8, &d);
+    d[0] = 3;
+    let tag = super::can_frames::GIT_TAG_DEC.to_be_bytes();   // __REV
+    enqueue(0x521, 8, &[1, 0, 0, 0, tag[0], tag[1], tag[2], tag[3]]);
+    enqueue(0x540, 8, &d);
 }
 
-/// wie send(), wartet aber nicht (kein freier Postkasten -> false)
-fn send_nowait(base: u32, id: u16, dlc: u8, d: &[u8; 8]) -> bool {
-    let tsr = base + 8;
-    if rd(tsr) & (7 << 26) == 0 { return false; }
-    send(base, id, dlc, d)
+// ---- Warteschlange ----
+/// C++: 20 Plaetze, der Sender wartet bei voller Schlange. Hier wartet die Hauptschleife nicht, dafuer passen zwei Schuebe hinein.
+const QUEUE: usize = 64;
+#[derive(Clone, Copy)] struct Frame { id: u16, dlc: u8, d: [u8; 8] }
+struct Ring { f: [Frame; QUEUE], head: usize, tail: usize }
+static mut TX: Ring = Ring { f: [Frame { id: 0, dlc: 0, d: [0; 8] }; QUEUE], head: 0, tail: 0 };
+static LOCKED: AtomicBool = AtomicBool::new(true);
+static LOCKED_SINCE: AtomicU32 = AtomicU32::new(0);
+#[no_mangle] pub static mut CAN_QUEUE_PEAK: u32 = 0;
+#[no_mangle] pub static mut CAN_BUS_ERRORS: u32 = 0;
+const RESTART_MS: u32 = 10_000;
+const IER: u32 = CAN1 + 0x14;
+const TMEIE: u32 = 1;
+const RQCP: u32 = 1 | (1 << 8) | (1 << 16);
+/// CAN_IER_EWGIE | EPVIE | BOFIE | LECIE | ERRIE
+const ERROR_IRQS: u32 = (1 << 8) | (1 << 9) | (1 << 10) | (1 << 11) | (1 << 15);
+
+/// Betrieb starten (auch nach einem Busfehler): Filter, Interrupts, leere Warteschlange
+pub fn start() -> bool {
+    LOCKED.store(true, Ordering::Relaxed);
+    if !init(CAN1, 0, false) { LOCKED_SINCE.store(millis(), Ordering::Relaxed); return false; }
+    cortex_m::interrupt::free(|_| unsafe { TX.tail = TX.head; });
+    wr(CAN1 + 4, 1 << 2);                                  // MSR.ERRI loeschen
+    wr(IER, ERROR_IRQS);
+    unsafe {
+        cortex_m::peripheral::NVIC::unmask(Interrupt::CAN1_TX);
+        cortex_m::peripheral::NVIC::unmask(Interrupt::CAN1_SCE);
+    }
+    LOCKED.store(false, Ordering::Relaxed);
+    true
+}
+/// je Zyklus: 10 s nach einem Busfehler neu anlaufen
+pub fn poll() {
+    if LOCKED.load(Ordering::Relaxed) && millis().wrapping_sub(LOCKED_SINCE.load(Ordering::Relaxed)) >= RESTART_MS {
+        modify(RCC_APB1RSTR, 0, 1 << 25); modify(RCC_APB1RSTR, 1 << 25, 0);   // HAL_CAN_DeInit: MCR.RESET
+        let _ = start();
+    }
+}
+const RCC_APB1RSTR: u32 = crate::hw::RCC + 0x20;
+
+/// Postkaesten aus der Warteschlange fuellen (nur mit gesperrten Interrupts bzw. im Interrupt)
+unsafe fn refill() {
+    while TX.tail != TX.head {
+        let f = TX.f[TX.tail];
+        if !put(CAN1, f.id, f.dlc, &f.d) { return; }
+        TX.tail = (TX.tail + 1) % QUEUE;
+    }
+    modify(IER, TMEIE, 0);
+}
+/// Nach einem Busfehler wird wie im Original verworfen (gezaehlt), bis der Bus neu anlaeuft
+fn enqueue(id: u16, dlc: u8, d: &[u8; 8]) {
+    cortex_m::interrupt::free(|_| unsafe {
+        let next = (TX.head + 1) % QUEUE;
+        if LOCKED.load(Ordering::Relaxed) || next == TX.tail { CAN_DROPPED += 1; return; }
+        TX.f[TX.head] = Frame { id, dlc, d: *d };
+        TX.head = next;
+        CAN_SENT += 1;
+        let used = ((TX.head + QUEUE - TX.tail) % QUEUE) as u32;
+        if used > CAN_QUEUE_PEAK { CAN_QUEUE_PEAK = used; }
+        modify(IER, 0, TMEIE);
+        refill();
+    });
+}
+#[no_mangle]
+pub extern "C" fn CAN1_TX() {
+    cortex_m::interrupt::free(|_| unsafe {
+        wr(CAN1 + 8, rd(CAN1 + 8) & RQCP);                 // Fertig-Meldungen quittieren (Schreiben von 1 loescht)
+        refill();
+    });
+}
+#[no_mangle]
+pub extern "C" fn CAN1_SCE() {
+    wr(IER, 0);
+    wr(CAN1 + 4, 1 << 2);
+    unsafe { CAN_BUS_ERRORS += 1; }
+    LOCKED_SINCE.store(millis(), Ordering::Relaxed);
+    LOCKED.store(true, Ordering::Relaxed);
 }

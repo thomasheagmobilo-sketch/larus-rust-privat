@@ -24,9 +24,9 @@ pub fn init_ports_and_reset() {
     gpio_out(GPIOD, PSEL1, false, true);
     gpio_out(GPIOD, NRST, true, true);
     gpio_in(GPIOD, DRDY);
-    // SPI1: Master, Mode 3 (CPOL=1, CPHA=1), 8 Bit, Software-NSS, f/32
+    // SPI1: Master, Mode 3 (CPOL=1, CPHA=1), 8 Bit, Software-NSS, 84 MHz/128 = 656 kHz wie MX_SPI1_Init (MTi-1: hoechstens 2 MHz)
     wr(SPI1, 0);
-    wr(SPI1, 1 | (1 << 1) | (1 << 2) | (4 << 3) | (1 << 8) | (1 << 9));
+    wr(SPI1, 1 | (1 << 1) | (1 << 2) | (6 << 3) | (1 << 8) | (1 << 9));
     modify(SPI1, 0, 1 << 6);
     // EXTI12 <- PD12 (EXTICR4 Feld 0 = Port D = 3), steigende Flanke
     modify(SYSCFG + 0x14, 0xF, 3);
@@ -54,6 +54,7 @@ pub fn wait_drdy(seen: &mut u32, timeout_ms: u32) -> bool {
         let e = DRDY_EDGES.load(Ordering::Relaxed);
         if e != *seen { *seen = e; return true; }
         if millis().wrapping_sub(t) >= timeout_ms { return false; }
+        crate::background();
         cortex_m::asm::wfi();
     }
 }

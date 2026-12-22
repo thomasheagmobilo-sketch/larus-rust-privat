@@ -34,15 +34,27 @@ pub fn get(id: u32) -> f32 {
     if let Some(v) = read(id) { return v; }
     match unsafe { FS.retrieve_u8(&InternalFlash, id as usize) } { Some((_, b)) => b as f32, None => 0.0 }
 }
-pub fn write(id: u32, v: f32) -> bool {
+pub fn write(id: u32, v: f32) -> bool { write_words(id, &[v.to_bits()]) }
+fn write_words(id: u32, words: &[u32]) -> bool {
     if !ready() { return false; }
     let mut f = InternalFlash;
     unsafe {
         // wie das Original: bei weniger als 3/4 Restplatz zuerst Seitenwechsel
         if FS.get_remaining_space_words() < (PAGE_WORDS - (PAGE_WORDS >> 2)) { if file_system_page_swap(&mut FS, &mut f).is_err() { return false; } }
-        match FS.store_slice(&mut f, id as usize, &[v.to_bits()]) { Ok(true) => { CFG_WRITES += 1; true } _ => false }
+        match FS.store_slice(&mut f, id as usize, words) { Ok(true) => { CFG_WRITES += 1; true } _ => false }
     }
 }
+/// Mehrwort-Parameter (Kompass- und Beschleunigungskalibrierung), Kennungen wie persistent_data.h
+pub const MAG_SENSOR_XFER_MATRIX: u32 = 50;
+pub const EXT_MAG_SENSOR_XFER_MATRIX: u32 = 51;
+pub const ACCELEROMETER_CALIBRATION: u32 = 53;
+pub fn read_block<const L: usize>(id: u32) -> Option<[f32; L]> {
+    if !ready() { return None; }
+    let mut w = [0u32; L];
+    if unsafe { FS.retrieve_words(&InternalFlash, id as usize, L, &mut w) } { Some(w.map(f32::from_bits)) } else { None }
+}
+pub fn write_block<const L: usize>(id: u32, v: &[f32; L]) -> bool { write_words(id, &v.map(f32::to_bits)) }
+
 /// EEPROM_FILE fuer den Log-Kopf: die aktuellen Saetze hintereinander in Kennungsreihenfolge (wie import_all_data in eine leere Seite)
 #[cfg(feature = "sd")]
 pub fn dump(out: &mut [u32]) -> usize {
@@ -109,6 +121,8 @@ pub fn read_ini_from_sd() -> bool {
 extern "C" { fn larus_file_put(name: *const u8, p: *const u8, n: u32) -> i32; }
 #[cfg(feature = "cfgtest")]
 #[no_mangle] pub static mut CFGTEST_RESULT: u32 = 0;
+#[cfg(feature = "cfgtest")]
+pub fn reopen() { unsafe { FS = EepromFs::<N>::new(0, 0); READY = false; } let _ = init(); }
 /// Selbsttest (Feature cfgtest): Vorgaben, ini lesen, Umbenennen, Neustart des Dateisystems
 #[cfg(feature = "cfgtest")]
 pub fn selftest() {
@@ -132,6 +146,7 @@ pub fn selftest() {
     unsafe { FS = EepromFs::<N>::new(0, 0); READY = false; }
     chk(init(), "neustart");
     chk(conf(Conf::VarioTc) == 3.0 && conf(Conf::PitotOffset) == -12.5 && get(34).to_bits() == ((2027u32 << 16) | (5 << 8) | 7), "Werte nach Neustart");
+    crate::comm::calibration_selftest(&mut chk);
     puts("CFGTEST Schreibzugriffe "); put_u32(unsafe { CFG_WRITES }); puts(" roll="); put_hex(roll.to_bits()); puts("\r\n");
     puts(if fail == 0 { "CFGTEST OK\r\n" } else { "CFGTEST FEHLER\r\n" });
     unsafe { CFGTEST_RESULT = if fail == 0 { 1 } else { 2 }; }

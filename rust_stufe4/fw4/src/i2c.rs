@@ -1,5 +1,5 @@
 //! I2C (STM32F4, "v1") im Abfragebetrieb, Ablauf wie die ST-HAL (HAL_I2C_Master_Transmit/Receive/Mem_Read).
-use crate::hw::{gpio_af, millis, modify, rd, wr, GPIOB, RCC_APB1ENR};
+use crate::hw::{gpio_af, gpio_out, gpio_read, gpio_write, millis, modify, rd, wr, GPIOB, RCC_APB1ENR};
 
 pub const I2C1: u32 = 0x4000_5400;
 pub const I2C2: u32 = 0x4000_5800;
@@ -12,7 +12,22 @@ pub enum I2cError { Timeout, Nack }
 
 const TIMEOUT_MS: u32 = 5;
 
+/// I2Cx_ResolveStuckSlave (Drivers/Custom/i2c.c): haelt ein Sensor die Datenleitung auf 0, hoechstens 20 Takte von Hand geben
+fn free_bus(scl: u32, sda: u32) {
+    crate::hw::gpio_in_pullup(GPIOB, sda);
+    gpio_out(GPIOB, scl, true, true);
+    let mut level = true;
+    for _ in 0..40 {
+        if gpio_read(GPIOB, sda) { break; }
+        level = !level;
+        gpio_write(GPIOB, scl, level);
+        cortex_m::asm::delay(168 * 10);
+    }
+    gpio_write(GPIOB, scl, true);
+}
+
 pub fn init(i2c: u32) {
+    if i2c == I2C1 { free_bus(6, 7); } else { free_bus(10, 11); }
     if i2c == I2C1 {
         modify(RCC_APB1ENR, 0, 1 << 21);
         gpio_af(GPIOB, 6, 4, true, true);

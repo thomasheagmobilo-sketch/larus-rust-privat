@@ -15,7 +15,8 @@ def sym():
 def lauf(monitor, csv, sekunden, vorlauf):
     S = sym()
     gnss_feed.init(monitor)
-    N = gnss_feed.fahren(monitor, csv, 'm9n', sekunden, vorlauf, 0.0, warten=False)
+    N = gnss_feed.fahren(monitor, csv, 'm9n', sekunden, vorlauf, 0.0, warten=False,
+                         ereignisse=gnss_feed.ereignisse_aus_text(os.environ.get('EREIGNISSE')))
     bus = monitor.Machine.SystemBus
     raw = bytearray(bus.ReadBytes(S['coordinates'], 72))
     lat, lon, alt = struct.unpack('<ddf', bytes(raw[0:20]))

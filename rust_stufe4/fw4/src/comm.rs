@@ -10,6 +10,7 @@ use larus_algo::vector::Float3Vector;
 
 pub const GNSS_AVAILABLE: u32 = 0x1;
 pub const D_GNSS_AVAILABLE: u32 = 0x2;
+pub const HORIZON_NOT_AVAILABLE: u32 = 0x10000;
 
 #[repr(C)]
 pub struct Observations {
@@ -31,7 +32,27 @@ pub struct RawCoordinates(pub [u8; 72]);   // D_GNSS_coordinates_t der C++-Firmw
 #[link_section = ".uninit.GNSS_CFG_OVERRIDE"]
 #[no_mangle] pub static mut GNSS_CFG_OVERRIDE: MaybeUninit<f32> = MaybeUninit::uninit();
 
-pub struct FwHost { store: ParamStore }
+/// die letzten Ereignisse; mehrere je Zyklus gehen nicht verloren (C++: Queue mit 3 Plaetzen)
+pub const EVENTS: usize = 8;
+pub static mut EVENT_RING: [u32; EVENTS] = [0; EVENTS];
+
+/// `permanent_data_file` fuer die Kalibrierungen: `store` ist die Arbeitskopie, `saved` der Stand im EEPROM
+pub struct FwHost { store: ParamStore, saved: ParamStore }
+impl FwHost {
+    fn load() -> Self {
+        use crate::config::*;
+        let s = ParamStore { mag: read_block(MAG_SENSOR_XFER_MATRIX), ext_mag: read_block(EXT_MAG_SENSOR_XFER_MATRIX), roll: 0.0, pitch: 0.0, yaw: 0.0 };
+        FwHost { store: s, saved: s }
+    }
+    /// geaenderte Kompass-Matrizen ins EEPROM (Landung, Lagekalibrierung)
+    fn save(&mut self) {
+        use crate::config::*;
+        let bits = |p: &Option<[f32; 12]>| p.map(|a| a.map(f32::to_bits));
+        if bits(&self.store.mag) != bits(&self.saved.mag) { if let Some(p) = &self.store.mag { let _ = write_block(MAG_SENSOR_XFER_MATRIX, p); } }
+        if bits(&self.store.ext_mag) != bits(&self.saved.ext_mag) { if let Some(p) = &self.store.ext_mag { let _ = write_block(EXT_MAG_SENSOR_XFER_MATRIX, p); } }
+        self.saved = self.store;
+    }
+}
 
 fn gnss_cfg() -> f32 {
     let o = unsafe { core::ptr::read_volatile(GNSS_CFG_OVERRIDE.as_ptr()) };
@@ -46,10 +67,16 @@ impl Host for FwHost {
         }
     }
     fn write_eeprom_value(&mut self, id: Conf, value: f32) -> bool { crate::config::write_conf(id, value) }
-    fn param_store(&mut self) -> &mut ParamStore { &mut self.store }
-    fn acc_calibration(&self) -> Option<[f32; 6]> { None }
-    fn store_acc_calibration(&mut self, _c: &[f32; 6]) {}
-    fn signal_event(&mut self, code: u32) { unsafe { LAST_EVENT = code; LOGGER_EVENTS += 1; } }
+    fn param_store(&mut self) -> &mut ParamStore {
+        // setup_compass_calibrator_3D liest die Einbaulage frisch aus dem EEPROM (fehlend: 0)
+        self.store.roll = crate::config::read(1).unwrap_or(0.0);
+        self.store.pitch = crate::config::read(2).unwrap_or(0.0);
+        self.store.yaw = crate::config::read(3).unwrap_or(0.0);
+        &mut self.store
+    }
+    fn acc_calibration(&self) -> Option<[f32; 6]> { crate::config::read_block(crate::config::ACCELEROMETER_CALIBRATION) }
+    fn store_acc_calibration(&mut self, c: &[f32; 6]) { let _ = crate::config::write_block(crate::config::ACCELEROMETER_CALIBRATION, c); }
+    fn signal_event(&mut self, code: u32) { unsafe { LAST_EVENT = code; EVENT_RING[LOGGER_EVENTS as usize % EVENTS] = code; LOGGER_EVENTS = LOGGER_EVENTS.wrapping_add(1); } }
     fn system_state(&self) -> u32 { unsafe { core::ptr::read_volatile(&raw const system_state) } }
     fn set_state(&mut self, mask: u32) { unsafe { let p = &raw mut system_state; core::ptr::write_volatile(p, core::ptr::read_volatile(p) | mask); } }
     fn clear_state(&mut self, mask: u32) { unsafe { let p = &raw mut system_state; core::ptr::write_volatile(p, core::ptr::read_volatile(p) & !mask); } }
@@ -101,7 +128,7 @@ pub fn init_before() {
     use larus_algo::matrix::Matrix3;
     unsafe {
         let p = (&raw mut ORG) as *mut Organizer<FwHost>;
-        let h = FwHost { store: ParamStore { mag: None, ext_mag: None, roll: 0.0, pitch: 0.0, yaw: 0.0 } };
+        let h = FwHost::load();
         let cfg = NavigatorConfig {
             ahrs: AhrsConfig { ant_slave_down: h.config(Conf::AntSlaveDown), ant_slave_right: h.config(Conf::AntSlaveRight),
                                ant_baselength: h.config(Conf::AntBaselength), gnss_configuration: h.config(Conf::GnssConfiguration) },
@@ -132,6 +159,7 @@ pub fn init_before() {
         core::ptr::addr_of_mut!((*p).acceleration_count_down).write(0);
         core::ptr::addr_of_mut!((*p).samples_outside).write(0);
     }
+    report_horizon_availability();
     let o = org();
     o.initialize_before_measurement();
     let t = gnss_cfg();
@@ -140,11 +168,71 @@ pub fn init_before() {
 }
 /// Nach der 1-s-Wartezeit
 pub fn init_after() {
-    unsafe { GNSS_new_data_ready = 0; }
+    unsafe { (*(&raw mut coordinates)).0[43] = 0; GNSS_new_data_ready = 0; }   // GNSS.clear_sat_fix_type
     larus_replay_init();
     let c = coords(); let m = meas();
     org().initialize_after_first_measurement(&c, &m);
     unsafe { STATE.sync10 = 10; }
+}
+
+/// `report_horizon_avalability` (communicator.cpp): Wettbewerbssperre des kuenstlichen Horizonts (HorizBlockUntil, Kennung 34)
+fn report_horizon_availability() {
+    const HORIZON: u32 = 34;
+    const YEAR_2000: f32 = 3.12969516e-34;
+    let until = crate::config::read(HORIZON).unwrap_or(0.0).to_bits();
+    if until < 2000 * 65536 + 256 + 2 { sys_clear(HORIZON_NOT_AVAILABLE); return; }
+    let c = unsafe { &(*(&raw const coordinates)).0 };
+    if c[43] & 1 == 0 { sys_set(HORIZON_NOT_AVAILABLE); return; }   // ohne Fix kein Datum
+    let date = (c[36] as u32 + 2000) * 65536 + c[37] as u32 * 256 + c[38] as u32;
+    if date > until {
+        sys_clear(HORIZON_NOT_AVAILABLE);
+        let _ = crate::config::write(HORIZON, YEAR_2000);
+    } else { sys_set(HORIZON_NOT_AVAILABLE); }
+}
+
+/// Ersatz fuer die Aufgabe MAG_CALC (magnetic_matrix_calculator.cpp): die im Kreisflug gesammelten Messungen auswerten.
+/// Ohne diesen Aufruf bleibt der Kompass fuer immer bei den Vorgaben.
+#[no_mangle] pub static mut COMPASS_CALCULATIONS: u32 = 0;
+/// laengste Rechenzeit in Mikrosekunden
+#[no_mangle] pub static mut COMPASS_MAX_US: u32 = 0;
+fn calculate_compass(o: &mut Organizer<FwHost>) {
+    use larus_algo::nav_ahrs::MagCalcData;
+    const MAG_CALIBRATION_DONE: u32 = 1;
+    const EXT_MAG_CALIBRATION_DONE: u32 = 2;
+    static mut TMP: MagCalcData = MagCalcData { solution: [0.0; 16], transposed: [0.0; 160], to_invert: [0.0; 16], mapping: [0.0; 160] };
+    let calls = core::mem::take(&mut o.navigator.ahrs.trigger_calls);
+    if calls == [0, 0] { return; }
+    let t = crate::hw::micros();
+    let tmp = unsafe { &mut *(&raw mut TMP) };
+    if calls[0] != 0 {
+        let ok = o.navigator.ahrs.compass_calibrator.calculate_with(tmp);
+        o.host.signal_event(MAG_CALIBRATION_DONE | if ok { 0x100 } else { 0 });
+    }
+    if calls[1] != 0 {
+        let ok = o.navigator.ahrs.external_compass_calibrator.calculate_with(tmp);
+        o.host.signal_event(EXT_MAG_CALIBRATION_DONE | if ok { 0x100 } else { 0 });
+    }
+    unsafe { COMPASS_CALCULATIONS += 1; COMPASS_MAX_US = COMPASS_MAX_US.max(crate::hw::micros().wrapping_sub(t)); }
+}
+
+/// Teil von cfgtest: Kalibrierungen und Horizontsperre ueber einen Neustart des EEPROM-Dateisystems
+#[cfg(feature = "cfgtest")]
+pub fn calibration_selftest(chk: &mut dyn FnMut(bool, &str)) {
+    let m: [f32; 12] = [0.1, 1.0, 0.0, 0.0, 0.2, 0.0, 1.0, 0.0, 0.3, 0.0, 0.0, 1.0];
+    let a: [f32; 6] = [0.01, 1.0, 0.02, 1.01, 0.03, 0.99];
+    let mut h = FwHost::load();
+    chk(h.store.mag.is_none() && h.acc_calibration().is_none(), "Kalibrierung anfangs leer");
+    chk((h.param_store().roll - 10.0 * core::f32::consts::PI / 180.0).abs() < 1e-6, "Einbaulage im ParamStore");
+    h.param_store().mag = Some(m); h.save(); h.store_acc_calibration(&a);
+    crate::config::reopen();
+    let h = FwHost::load();
+    chk(h.store.mag == Some(m) && h.store.ext_mag.is_none() && h.acc_calibration() == Some(a), "Kalibrierung nach Neustart");
+    let blocked = || unsafe { system_state } & HORIZON_NOT_AVAILABLE != 0;
+    let date = |y: u8, mo: u8, d: u8, fix: u8| unsafe { let c = &mut (*(&raw mut coordinates)).0; c[36] = y; c[37] = mo; c[38] = d; c[43] = fix; };
+    date(0, 0, 0, 0); report_horizon_availability(); chk(blocked(), "Horizont gesperrt ohne Fix");
+    date(27, 5, 7, 1); report_horizon_availability(); chk(blocked(), "Horizont gesperrt am letzten Tag");
+    date(27, 5, 8, 1); report_horizon_availability(); chk(!blocked(), "Horizont frei am Tag danach");
+    date(0, 0, 0, 0); report_horizon_availability(); chk(!blocked(), "Sperre im EEPROM aufgehoben");
 }
 
 fn sys_set(m: u32) { unsafe { let p = &raw mut system_state; core::ptr::write_volatile(p, core::ptr::read_volatile(p) | m); } }
@@ -181,6 +269,7 @@ pub fn cycle() {
         if !st.have_first_fix && (c.c.sat_fix_type & 1) != 0 {
             st.have_first_fix = true;
             o.update_magnetic_induction_data(c.latitude, c.longitude);
+            report_horizon_availability();
         }
         st.gnss_watchdog = 0;
     } else if st.gnss_watchdog < 20 {
@@ -196,11 +285,12 @@ pub fn cycle() {
     let sys = unsafe { core::ptr::read_volatile(&raw const system_state) };
     larus_update_at_100_Hz(o as *mut _, &m as *const _, sys, &xm as *const _);
     o.manage_attitude_setup_in_progress(&m.acc);
+    calculate_compass(o);
     st.sync10 -= 1;
     if st.sync10 == 0 {
         st.sync10 = 10;
         let c = coords();
-        o.update_at_10hz(&c, &m);
+        if o.update_at_10hz(&c, &m) { o.host.save(); }
     }
     report(&o.report_data());
 }

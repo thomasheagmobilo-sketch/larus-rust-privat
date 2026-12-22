@@ -29,7 +29,25 @@ pub fn millis() -> u32 { MS.load(Ordering::Relaxed) }
 #[cortex_m_rt::exception]
 fn SysTick() { MS.fetch_add(1, Ordering::Relaxed); }
 
-/// HSE 8 MHz -> PLL 168 MHz (M=8, N=336, P=2, Q=7), APB1 /4 = 42 MHz, APB2 /2 = 84 MHz
+/// Mikrosekunden seit Start (SysTick-Zaehler; laeuft nach 71 min ueber, nur Differenzen benutzen)
+pub fn micros() -> u32 {
+    loop {
+        let a = millis();
+        let c = rd(0xE000_E018);
+        if millis() == a { return a.wrapping_mul(1000).wrapping_add((SYSTICK_RELOAD - c) / 168); }
+    }
+}
+const SYSTICK_RELOAD: u32 = 168_000 - 1;
+
+/// Quarz der Sensorbox: 16 MHz (stm32f4xx_hal_conf.h HSE_VALUE, SystemClock_Config: M=8, N=168, P=2, Q=7).
+/// Renode bildet die PLL nicht nach: ein falscher Wert faellt dort nicht auf, deshalb die Pruefung zur Uebersetzungszeit.
+pub const HSE_HZ: u32 = 16_000_000;
+const PLL_M: u32 = 8; const PLL_N: u32 = 168; const PLL_P: u32 = 2; const PLL_Q: u32 = 7;
+const VCO: u32 = HSE_HZ / PLL_M * PLL_N;
+const _: () = assert!(HSE_HZ / PLL_M == 2_000_000 && VCO >= 100_000_000 && VCO <= 432_000_000);
+const _: () = assert!(VCO / PLL_P == 168_000_000 && VCO / PLL_Q == 48_000_000);
+
+/// HSE 16 MHz -> PLL 168 MHz (M=8, N=168, P=2, Q=7), APB1 /4 = 42 MHz, APB2 /2 = 84 MHz
 pub fn clock_init(syst: &mut cortex_m::peripheral::SYST) {
     modify(RCC_CR, 0, 1 << 16);
     let mut n = 0u32;
@@ -37,7 +55,7 @@ pub fn clock_init(syst: &mut cortex_m::peripheral::SYST) {
     modify(RCC_APB1ENR, 0, 1 << 28);
     wr(FLASH_ACR, 5 | (1 << 8) | (1 << 9) | (1 << 10));
     modify(RCC_CFGR, (7 << 10) | (7 << 13), (5 << 10) | (4 << 13));
-    wr(RCC_PLLCFGR, 8 | (336 << 6) | (0 << 16) | (1 << 22) | (7 << 24));
+    wr(RCC_PLLCFGR, PLL_M | (PLL_N << 6) | ((PLL_P / 2 - 1) << 16) | (1 << 22) | (PLL_Q << 24));
     modify(RCC_CR, 0, 1 << 24);
     n = 0;
     while rd(RCC_CR) & (1 << 25) == 0 { n += 1; if n > 1_000_000 { break; } }
@@ -45,13 +63,13 @@ pub fn clock_init(syst: &mut cortex_m::peripheral::SYST) {
     n = 0;
     while (rd(RCC_CFGR) >> 2) & 3 != 2 { n += 1; if n > 1_000_000 { break; } }
     syst.set_clock_source(SystClkSource::Core);
-    syst.set_reload(168_000 - 1);
+    syst.set_reload(SYSTICK_RELOAD);
     syst.clear_current();
     syst.enable_counter();
     syst.enable_interrupt();
 }
 
-pub fn delay_ms(ms: u32) { wdt_feed(); let t = millis(); while millis().wrapping_sub(t) < ms { cortex_m::asm::wfi(); } wdt_feed(); }
+pub fn delay_ms(ms: u32) { wdt_feed(); let t = millis(); while millis().wrapping_sub(t) < ms { crate::background(); cortex_m::asm::wfi(); } wdt_feed(); }
 
 /// Unabhaengiger Watchdog (IWDG, LSI): nachladen. Harmlos, solange er nicht gestartet ist.
 pub const IWDG: u32 = 0x4000_3000;
@@ -78,6 +96,8 @@ pub fn gpio_out(port: u32, pin: u32, open_drain: bool, level: bool) {
     set2(port, 0x08, pin, 3);
     modify(port + 4, 1 << pin, if open_drain { 1 << pin } else { 0 });
 }
+pub fn gpio_analog(port: u32, pin: u32) { set2(port, 0x0C, pin, 0); set2(port, 0x00, pin, 3); }
+pub fn gpio_in_pullup(port: u32, pin: u32) { set2(port, 0x0C, pin, 1); set2(port, 0x00, pin, 0); }
 pub fn gpio_in(port: u32, pin: u32) { set2(port, 0x00, pin, 0); }
 pub fn gpio_write(port: u32, pin: u32, level: bool) { wr(port + 0x18, if level { 1 << pin } else { 1 << (pin + 16) }); }
 pub fn gpio_read(port: u32, pin: u32) -> bool { rd(port + 0x10) & (1 << pin) != 0 }

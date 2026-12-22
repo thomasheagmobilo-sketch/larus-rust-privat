@@ -1,8 +1,9 @@
 //! NMEA-Ausgabe ohne Heap: `larus_algo::nmea` formatiert in `Vec<u8>`; hier liefert ein kleiner Arena-Allokator (feste 4 KB, nach jeder Zeile
-//! zurueckgesetzt) den Speicher. Es gibt also keinen allgemeinen Heap, nur einen festen Puffer. Sendung ueber USART1 (PA9, 115200).
+//! zurueckgesetzt) den Speicher. Es gibt also keinen allgemeinen Heap, nur einen festen Puffer. Sendung ueber USART1 (PA9) und USART2 (PA2), 38400 Baud,
+//! im Interrupt: die Hauptschleife wartet nie auf die Schnittstelle.
 #![allow(static_mut_refs)]
 use core::alloc::{GlobalAlloc, Layout};
-use crate::hw::{gpio_af, modify, rd, wr, GPIOA, RCC_APB2ENR};
+use crate::hw::{gpio_af, millis, modify, rd, wr, GPIOA, RCC_APB1ENR, RCC_APB2ENR};
 
 const SZ: usize = 4096;
 #[repr(align(8))] struct Buf([u8; SZ]);
@@ -23,14 +24,58 @@ unsafe impl GlobalAlloc for Arena {
 #[global_allocator] static A: Arena = Arena;
 pub fn reset() { unsafe { POS = 0; } }
 
-const USART1: u32 = 0x4001_1000;
+const U1: u32 = 0x4001_1000;
+const U2: u32 = 0x4000_4400;
+const BAUD: u32 = 38_400;
+const CR1_ON: u32 = (1 << 13) | (1 << 3);   // UE, TE
+const TXEIE: u32 = 1 << 7;
+
+/// Sendeblock, den beide Schnittstellen im Interrupt abarbeiten (C++: DMA). Laenge 0 = frei.
+const BLOCK: usize = 1024;
+static mut OUT: [u8; BLOCK] = [0; BLOCK];
+static mut OUT_LEN: usize = 0;
+static mut SENT: [usize; 2] = [0; 2];
+static mut ACTIVE: bool = false;
+/// Bloecke, die ausfielen, weil der vorige noch nicht gesendet war
+#[no_mangle] pub static mut NMEA_BUSY: u32 = 0;
+
+/// USART1 (PA9) und USART2 (PA2) mit 38400 Baud wie usart_1_driver.cpp / usart_2_driver.cpp
 pub fn init() {
     modify(RCC_APB2ENR, 0, 1 << 4);
+    modify(RCC_APB1ENR, 0, 1 << 17);
     gpio_af(GPIOA, 9, 7, false, false);
-    wr(USART1 + 8, 84_000_000 / 115_200);
-    wr(USART1 + 0xC, (1 << 13) | (1 << 3));
+    gpio_af(GPIOA, 2, 7, false, false);
+    wr(U1 + 8, (84_000_000 + BAUD / 2) / BAUD);
+    wr(U2 + 8, (42_000_000 + BAUD / 2) / BAUD);
+    wr(U1 + 0xC, CR1_ON);
+    wr(U2 + 0xC, CR1_ON);
+    unsafe {
+        cortex_m::peripheral::NVIC::unmask(stm32_metapac::Interrupt::USART1);
+        cortex_m::peripheral::NVIC::unmask(stm32_metapac::Interrupt::USART2);
+        ACTIVE = true; NEXT_MS = millis();
+    }
 }
-fn send(l: &[u8]) { #[cfg(feature = "usb")] crate::usb::write(l); for &b in l { while rd(USART1) & 0x80 == 0 {} wr(USART1 + 4, b as u32); } }
+unsafe fn isr(port: usize, usart: u32) {
+    if rd(usart) & 0x80 == 0 { return; }
+    let k = SENT[port];
+    if k < OUT_LEN { wr(usart + 4, OUT[k] as u32); core::ptr::write_volatile(&raw mut SENT[port], k + 1); }
+    if k + 1 >= OUT_LEN { wr(usart + 0xC, CR1_ON); }
+}
+#[no_mangle] pub extern "C" fn USART1() { unsafe { isr(0, U1) } }
+#[no_mangle] pub extern "C" fn USART2() { unsafe { isr(1, U2) } }
+fn busy() -> bool { unsafe { (0..2).any(|k| core::ptr::read_volatile(&raw const SENT[k]) < OUT_LEN) } }
+fn send(l: &[u8]) {
+    #[cfg(feature = "usb")] crate::usb::write(l);
+    if l.is_empty() || l.len() > BLOCK { return; }
+    if busy() { unsafe { NMEA_BUSY += 1; } return; }
+    cortex_m::interrupt::free(|_| unsafe {
+        OUT[..l.len()].copy_from_slice(l);
+        OUT_LEN = l.len();
+        SENT = [0; 2];
+        wr(U1 + 0xC, CR1_ON | TXEIE);
+        wr(U2 + 0xC, CR1_ON | TXEIE);
+    });
+}
 
 fn raw_f32(b: &[u8; 72], o: usize) -> f32 { f32::from_le_bytes([b[o], b[o + 1], b[o + 2], b[o + 3]]) }
 fn coords() -> larus_algo::nmea::GnssCoordinates {
@@ -45,22 +90,54 @@ fn coords() -> larus_algo::nmea::GnssCoordinates {
     }
 }
 
-/// Je 100-Hz-Zyklus aufrufen: 10 Hz PLARV/PLARA/PLARW, 1 Hz RMC/GGA/PLARB (Zeitplan vereinfacht, nicht aus der C++-NMEA-Aufgabe uebernommen)
-pub fn cycle(n: u32) {
+const PERIOD_MS: u32 = 250;      // NMEA_REPORTING_PERIOD
+const DECIMATION: u32 = 6;       // NMEA_DECIMATION_RATIO
+static mut NEXT_MS: u32 = 0;
+static mut COUNT: u32 = DECIMATION;
+static mut RUNNING: bool = false;
+/// NMEA_task.resume(): erst nach dem Anlauf des Organizers senden
+pub fn start() { unsafe { RUNNING = true; NEXT_MS = millis(); } }
+
+/// Zeitplan der C++-Aufgabe (NMEA_Output.cpp): alle 250 ms Lage, Vario und (mit Fix) Wind, jedes 6. Mal dazu RMC, GGA, PLARB, PLARD,
+/// mittlerer Wind (mit Fix) und PLARF. Ohne IMU entfallen die schnellen Zeilen, Kurs und Geschwindigkeit kommen dann vom Empfaenger.
+/// Laeuft nach der Uhr und auch aus den Warteschleifen des Sensor-Neustarts (crate::background).
+pub fn service() {
     use larus_algo::nmea::*;
     use alloc::vec::Vec;
+    unsafe {
+        if !ACTIVE || !RUNNING || (millis().wrapping_sub(NEXT_MS) as i32) < 0 { return; }
+        NEXT_MS = NEXT_MS.wrapping_add(PERIOD_MS);
+        if (millis().wrapping_sub(NEXT_MS) as i32) > 0 { NEXT_MS = millis().wrapping_add(PERIOD_MS); }
+    }
     let sv = unsafe { &*(&raw const crate::comm::state_vector) };
-    let mut p: Vec<u8> = Vec::new();
-    if n % 10 == 3 {
-        format_plarv(sv[4], sv[5], sv[25], sv[1], sv[24], &mut p); send(&p); reset(); p = Vec::new();
-        format_plara(sv[17], sv[18], sv[19], &mut p, true); send(&p); reset(); p = Vec::new();
+    let state = unsafe { crate::comm::system_state };
+    let imu = state & crate::MTI_SENSOR_AVAILABLE != 0;
+    let c = coords();
+    let fix = c.sat_fix_type & 1 != 0;
+    let mut p: Vec<u8> = Vec::with_capacity(BLOCK);
+    if imu {
+        if state & crate::comm::HORIZON_NOT_AVAILABLE == 0 { format_plara(sv[17], sv[18], sv[19], &mut p, true); }
+        else { format_plara(0.0, 0.0, sv[19], &mut p, false); }
+        format_plarv(sv[4], sv[5], sv[25], sv[1], sv[24], &mut p);
+        if fix { format_plarw(sv[6], sv[7], b'I', &mut p); }
     }
-    if n % 100 == 50 {
-        let c = coords();
-        format_rmc(&c, sv[2], sv[3], &mut p); send(&p); reset(); p = Vec::new();
-        format_gga(&c, &mut p); send(&p); reset(); p = Vec::new();
-        format_plarb(unsafe { crate::comm::observations.supply_voltage }, &mut p); send(&p);
+    let slow = unsafe { COUNT -= 1; let s = COUNT == 0; if s { COUNT = DECIMATION; } s };
+    if slow {
+        let (mut speed, mut track) = (sv[2], sv[3]);
+        if !imu {
+            let b = unsafe { &(*(&raw const crate::comm::coordinates)).0 };
+            let (north, east) = (raw_f32(b, 20), raw_f32(b, 24));
+            speed = if fix { larus_algo::fmath::sqrt(north * north + east * east) } else { 0.0 };
+            track = if fix { larus_algo::cmsis::atan2_fw(east, north) } else { 0.0 };
+        }
+        format_rmc(&c, speed, track, &mut p);
+        format_gga(&c, &mut p);
+        format_plarb(unsafe { crate::comm::observations.supply_voltage }, &mut p);
+        format_plard(sv[26], b'M', &mut p);
+        if imu && fix { format_plarw(sv[9], sv[10], b'A', &mut p); }
+        format_plarf(concat!("fw4-", env!("CARGO_PKG_VERSION")).as_bytes(), &mut p);
     }
+    send(&p);
     drop(p); reset();
 }
 

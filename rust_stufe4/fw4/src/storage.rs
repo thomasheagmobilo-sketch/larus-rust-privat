@@ -97,7 +97,12 @@ impl Storage {
                 else { append_record(sdlog::GNSS_DATA, &c[..13], &mut v); }
             }
             let events = unsafe { comm::LOGGER_EVENTS };
-            if events != self.events { self.events = events; append_record(sdlog::FLIGHT_EVENT, &[unsafe { comm::LAST_EVENT }], &mut v); }
+            // hoechstens so viele wie im Ring stehen; aeltere waeren ueberschrieben
+            if events.wrapping_sub(self.events) > comm::EVENTS as u32 { self.events = events.wrapping_sub(comm::EVENTS as u32); }
+            while self.events != events {
+                append_record(sdlog::FLIGHT_EVENT, &[unsafe { comm::EVENT_RING[self.events as usize % comm::EVENTS] }], &mut v);
+                self.events = self.events.wrapping_add(1);
+            }
             f.write(&v)
         };
         crate::nmea_out::reset();
