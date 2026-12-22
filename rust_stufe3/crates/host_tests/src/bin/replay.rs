@@ -106,7 +106,8 @@ fn main() {
         }
         in_call = false;
     }
-    println!("{} Aufrufe {} Ereignisse {} Abweichungen {:?}", path, calls, events_total, fails);
+    println!("{} Aufrufe {} Ereignisse {} Abweichungen", calls, events_total, fails);
+    if calls == 0 || events_total == 0 { eprintln!("Spur ohne Aufrufe oder Ereignisse: nichts geprueft"); }
     if std::env::var("KINDS").is_ok() { println!("{:?}", kinds); }
-    std::process::exit(if fails == 0 { 0 } else { 1 });
+    std::process::exit((fails != 0 || calls == 0 || events_total == 0) as i32);
 }

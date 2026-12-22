@@ -4,8 +4,12 @@ name: Rust-Firmware fw4 (Bau, Host-Vergleiche, Renode)
 on:
   push:
     branches: [main]
-    paths: ["rust_stufe4/**", "rust_stufe0/algo/larus_algo/**", "ref/**", ".github/workflows/rust_fw.yml"]
+    paths: ["rust_stufe4/**", "rust_stufe0/algo/larus_algo/**", "ref/**", ".github/workflows/rust_fw.yml", "!**/*.md"]
   workflow_dispatch:
+    inputs:
+      sekunden:
+        description: "Laenge des Zyklus-Vergleichs in s (1010 = mit Landung)"
+        default: "600"
 
 permissions:
   contents: read
@@ -34,6 +38,7 @@ jobs:
         run: |
           F=0
           cargo build -j 4 --release -q -p host
+          cargo test -j 4 --release -q || F=1
           zsh ref/build.sh || F=1
           for s in can ini eeprom; do
             echo "== $s"
@@ -57,7 +62,7 @@ jobs:
       max-parallel: 2
       fail-fast: false
       matrix:
-        gruppe: ["can nmea cfg log gesamt", "stoerung crash haenger", "zyklus"]
+        gruppe: ["can nmea cfg flash log gesamt", "stoerung crash haenger", "zyklus"]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/checkout@v4
@@ -79,8 +84,10 @@ jobs:
           (cd sim_plattform && bash ci/pfade.sh)
       - name: Renode-Laeufe
         working-directory: rust_stufe4
+        env:
+          SEKUNDEN: ${{ inputs.sekunden }}
         run: |
-          export SIM=$GITHUB_WORKSPACE/sim_plattform RENODE=$RUNNER_TEMP/renode/renode
+          export SIM=$GITHUB_WORKSPACE/sim_plattform RENODE=$RUNNER_TEMP/renode/renode SEK=${SEKUNDEN:-600}
           F=0
           for t in ${{ matrix.gruppe }}; do echo "== $t"; bash ci/renode.sh $t > out/ergebnis_$t.txt 2>&1 || F=1; cat out/ergebnis_$t.txt; done
           exit $F

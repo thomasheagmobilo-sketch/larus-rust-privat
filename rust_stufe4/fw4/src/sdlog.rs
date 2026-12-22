@@ -23,7 +23,9 @@ pub const BASIC_SENSOR_DATA: u32 = 20;
 pub const GNSS_DATA: u32 = 30;
 pub const D_GNSS_DATA: u32 = 31;
 pub const FLASH_DUMP_SECTION: u32 = 43;
-pub const FW_STRING: &str = "0.8.2-155-g412863f";
+/// eigene Kennung (wie im NMEA-Satz PLARF): frueher stand hier die Version der C++-Firmware, solche Logs waeren falsch zugeordnet worden
+pub const FW_STRING: &str = concat!("fw4-", env!("CARGO_PKG_VERSION"));
+const _: () = assert!(FW_STRING.len() < 32);
 
 fn words(p: &[u8]) -> impl Iterator<Item = u32> + '_ { p.chunks(4).map(|c| { let mut b = [0u8; 4]; b[..c.len()].copy_from_slice(c); u32::from_le_bytes(b) }) }
 
@@ -105,9 +107,9 @@ pub fn crash_text(d: &CrashDump, time_known: bool, hw_id: u32, out: &mut [u8; 76
     x.s("Firmware: "); x.s(FW_STRING); x.nl();
     x.s("Time:     "); x.s(if time_known { "GNSS" } else { "unknown" }); x.nl();
     x.s("Hardware: "); x.x(hw_id); x.nl();
-    x.s("fw4/src/crash.rs"); x.s(" Line: "); x.dec(d.info); x.nl();
+    x.s(d.source()); x.s(" Line: "); x.dec(d.info); x.nl();
     x.s("Task:     "); x.s("main"); x.nl();
-    x.line("IPSR:     ", d.regs[7] & 0x1ff);
+    x.line("IPSR:     ", d.ipsr);
     x.line("PC:       ", d.regs[6]);
     x.line("LR:       ", d.regs[5]);
     x.line("BusFA:    ", d.bfar);
@@ -159,8 +161,9 @@ pub fn selftest() {
     let ok = f.close();
     puts("LOGTEST Datei "); crate::hw::put_u32(f.bytes); puts(" Byte, close "); puts(if ok { "ok" } else { "FEHLER" }); puts("\r\n");
     // Absturzbericht mit festen Werten
-    let d = CrashDump { magic: 0, kind: 1, regs: [1, 2, 3, 4, 5, 0x0800_1235, 0x0800_2468, 0x0100_0003], sp: 0x2001_FF00,
-        cfsr: 0x0001_0082, hfsr: 0x4000_0000, mmfar: 0x2000_1234, bfar: 0xE000_0000, ms: 777, info: 42, check: 0 };
+    let mut d = CrashDump { kind: 2, regs: [1, 2, 3, 4, 5, 0x0800_1235, 0x0800_2468, 0x0100_0000], sp: 0x2001_FF00, ipsr: 3,
+        cfsr: 0x0001_0082, hfsr: 0x4000_0000, mmfar: 0x2000_1234, bfar: 0xE000_0000, ms: 777, info: 42, ..crate::crash::blank() };
+    d.set_file("src/storage.rs");
     let t = unix_time(26, 12, 20, 11, 30, 59);
     let r = write_crash_report(&d, t, 0xA1B2_C3D4);
     puts("LOGTEST Crashbericht rc="); put_hex(r as u32); puts("\r\n");

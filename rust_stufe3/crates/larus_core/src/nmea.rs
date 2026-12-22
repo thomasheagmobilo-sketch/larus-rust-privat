@@ -51,9 +51,10 @@ pub struct NmeaBridge {
     mid_line: [[bool; MAX_CLIENTS]; NUM_COM],
     port_mid_line: [bool; NUM_COM],
     uart_first_ms: [u32; NUM_COM],
-    uart_to_net: [[u8; BUFFER_SIZE]; NUM_COM],
+    /// auf dem Heap: `NmeaBridge` wird beim Start mehrmals verschoben, 4 KB je Verschiebung waeren zu viel Stack
+    uart_to_net: Vec<[u8; BUFFER_SIZE]>,
     uart_to_net_len: [usize; NUM_COM],
-    net_to_uart: [u8; BUFFER_SIZE],
+    net_to_uart: Vec<u8>,
     first_slot: [usize; NUM_COM],
     bt_requested: bool,
     bt_running: bool,
@@ -67,8 +68,8 @@ impl NmeaBridge {
         NmeaBridge {
             client: [[None; MAX_CLIENTS]; NUM_COM], progress_ms: [[0; MAX_CLIENTS]; NUM_COM], blocked: [[false; MAX_CLIENTS]; NUM_COM],
             cut: [[false; MAX_CLIENTS]; NUM_COM], mid_line: [[false; MAX_CLIENTS]; NUM_COM], port_mid_line: [false; NUM_COM],
-            uart_first_ms: [0; NUM_COM], uart_to_net: [[0; BUFFER_SIZE]; NUM_COM], uart_to_net_len: [0; NUM_COM],
-            net_to_uart: [0; BUFFER_SIZE], first_slot: [0; NUM_COM], bt_requested: false, bt_running: false, bt_last_start_ms: 0, bt_name: String::new(), bt_ring: std::collections::VecDeque::new(),
+            uart_first_ms: [0; NUM_COM], uart_to_net: vec![[0; BUFFER_SIZE]; NUM_COM], uart_to_net_len: [0; NUM_COM],
+            net_to_uart: vec![0; BUFFER_SIZE], first_slot: [0; NUM_COM], bt_requested: false, bt_running: false, bt_last_start_ms: 0, bt_name: String::new(), bt_ring: std::collections::VecDeque::new(),
         }
     }
 
@@ -109,9 +110,8 @@ impl NmeaBridge {
         if self.bt_running && io.bt_has_client() {
             let mut n = 0;
             while io.bt_available() > 0 && n < BUFFER_SIZE - 1 { self.net_to_uart[n] = io.bt_read(); n += 1; }
-            let buf = self.net_to_uart;
-            io.uart_write(1, &buf[..n]);
-            io.uart_write(2, &buf[..n]);
+            io.uart_write(1, &self.net_to_uart[..n]);
+            io.uart_write(2, &self.net_to_uart[..n]);
         }
         for num in 0..NUM_COM {
             if io.uart_available(num) == 0 { continue; }
@@ -206,8 +206,7 @@ impl NmeaBridge {
                     if room < 82 { continue; }
                     let h = self.client[num][slot].unwrap();
                     while io.available(h) > 0 && n < BUFFER_SIZE - 1 && n < room { self.net_to_uart[n] = io.read(h); n += 1; }
-                    let buf = self.net_to_uart;
-                    io.uart_write(num, &buf[..n]);
+                    io.uart_write(num, &self.net_to_uart[..n]);
                 }
             }
             let had = self.uart_to_net_len[num];

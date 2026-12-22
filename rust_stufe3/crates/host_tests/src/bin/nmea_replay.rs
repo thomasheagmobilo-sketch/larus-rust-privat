@@ -72,5 +72,6 @@ fn main() {
         if let Some(m) = rep.mismatch.take() { fails += 1; if fails <= 5 { eprintln!("ABWEICHUNG {} {}: {}", path, cur, m); } }
     }
     println!("{} Aufrufe {} Ereignisse {} Abweichungen", calls, events, fails);
-    std::process::exit((fails != 0) as i32);
+    if calls == 0 || events == 0 { eprintln!("Spur ohne Aufrufe oder Ereignisse: nichts geprueft"); }
+    std::process::exit((fails != 0 || calls == 0 || events == 0) as i32);
 }

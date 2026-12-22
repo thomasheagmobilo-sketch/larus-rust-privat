@@ -134,6 +134,7 @@ fn main() {
         if let Some(b) = bad { fails += 1; if fails <= 5 { eprintln!("ABWEICHUNG {}: {}: {}", path, &cur[..cur.len().min(80)], b); } }
     }
     println!("{} Anfragen {} SPI-Ereignisse {} Abweichungen", calls, events, fails);
+    if calls == 0 || events == 0 { eprintln!("Spur ohne Anfragen oder Ereignisse: nichts geprueft"); }
     if std::env::var("KINDS").is_ok() { println!("{:?}", stats); }
-    std::process::exit(if fails == 0 { 0 } else { 1 });
+    std::process::exit((fails != 0 || calls == 0 || events == 0) as i32);
 }

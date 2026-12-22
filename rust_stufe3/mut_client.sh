@@ -5,7 +5,8 @@ export PATH=/opt/homebrew/bin:$HOME/.cargo/bin:$PATH
 SRC=crates/wlan_proto/src/lib.rs
 cp $SRC /tmp/lib.rs.orig
 SEEDS=${1:-40}
-n=0; killed=0
+n=0; killed=0; kaputt=0
+./run_client_diff.sh 1 $SEEDS 250 > /dev/null 2>&1 || { echo "FEHLER: Differenzlauf ohne Mutation nicht sauber"; exit 2; }
 while IFS= read -r line; do
   [ -z "$line" ] && continue
   old="${line%%|||*}"; new="${line##*|||}"
@@ -20,9 +21,9 @@ assert s.count(old) >= 1, "Muster nicht gefunden: " + old
 s = s.replace(old, new, 1)
 open("crates/wlan_proto/src/lib.rs", "w").write(s)
 PY
-  [ $? -ne 0 ] && { cp /tmp/lib.rs.orig $SRC; echo "MUSTER FEHLT: $old"; continue; }
+  [ $? -ne 0 ] && { cp /tmp/lib.rs.orig $SRC; echo "MUSTER FEHLT: $old"; kaputt=$((kaputt+1)); continue; }
   n=$((n+1))
-  nice cargo build --release -j 2 -q 2>/dev/null || { echo "M$n: Baufehler: $old"; cp /tmp/lib.rs.orig $SRC; continue; }
+  nice cargo build --release -j 2 -q 2>/dev/null || { echo "M$n: Baufehler: $old"; kaputt=$((kaputt+1)); cp /tmp/lib.rs.orig $SRC; continue; }
   res=$(./run_client_diff.sh 1 $SEEDS 250 2>&1 | tail -1)
   if echo "$res" | grep -q "mit Abweichung: 0"; then echo "M$n UEBERLEBT: $old -> $new"; else killed=$((killed+1)); echo "M$n erkannt: $old -> $new"; fi
   cp /tmp/lib.rs.orig $SRC
@@ -54,4 +55,6 @@ let crc = crc32_update(crc32_init(), &req[..req_len]);|||let crc = crc32_update(
 b[8] = self.dlc;|||b[8] = self.dlc.min(8);
 if !self.wait_for_link_ready(READY_TIMEOUT_MS) {\n                return None;\n            }\n            self.hal.cs(true);|||if false {\n                return None;\n            }\n            self.hal.cs(true);
 MUTS
-echo "Mutanten: $n, erkannt: $killed"
+nice cargo build --release -j 2 -q
+echo "Mutanten: $n, erkannt: $killed, nicht gebaut oder Muster fehlt: $kaputt"
+[ $n -gt 0 ] && [ $kaputt -eq 0 ]

@@ -1,16 +1,5 @@
 #!/bin/bash
-# Differenzlauf Phase 3b: unveraenderte can_bridge.cpp (SLCAN) gegen den Rust-Port.
-cd "$(dirname "$0")"
-export PATH=/opt/homebrew/bin:$HOME/.cargo/bin:$PATH
-FROM=${1:-1}; TO=${2:-50}; OPS=${3:-300}
-mkdir -p out
-[ -x cpp/out/can_trace ] || (cd cpp && ./build_can.sh)
-nice cargo build --release -j 2 -q 2>&1 | grep -E "^error" -A5
-tot=0; bad=0
-for s in $(seq $FROM $TO); do
-  ./cpp/out/can_trace $s $OPS > out/cn_$s.txt
-  r=$(./target/release/can_replay out/cn_$s.txt 2>&1); rc=$?
-  tot=$((tot+1)); [ $rc -ne 0 ] && { bad=$((bad+1)); echo "$r" | head -8; }
-  rm -f out/cn_$s.txt
-done
-echo "Seeds: $tot, mit Abweichung: $bad"
+# Differenzlauf: unveraenderte can_bridge.cpp (SLCAN) gegen den Rust-Port.
+# Aufruf: run_can_diff.sh VON BIS [OPS]; Ausgang ungleich 0 bei Abweichung, Baufehler oder unvollstaendiger Spur.
+cd "$(dirname "$0")" && . ./diff_lauf.sh
+diff_lauf can_trace can_replay build_can.sh "${1:-1}" "${2:-50}" "${3:-300}"

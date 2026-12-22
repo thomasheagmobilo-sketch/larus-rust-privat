@@ -63,7 +63,8 @@ fn run() {
             writeln!(out, "{} ret={} rem={} head={} leg={} hash={:016x}", tag, ret, rem, head, leg.0, hash(&sim.mem)).unwrap();
         };
         // Ergebnis der Operation; Err = Stromausfall
-        let res: Result<(), FlashError> = (|| {
+        let vorher = fs.clone();
+        let res: Result<(), RecoverError> = (|| {
             match c {
                 "V" => {
                     for w in sim.mem.iter_mut() { *w = 0xffff_ffff; }
@@ -128,6 +129,8 @@ fn run() {
             }
             Ok(())
         })();
+        // Stromausfall mitten im Speichern: das RAM-Abbild spielt keine Rolle mehr, die C++-Referenz meldet den Stand davor
+        if res.is_err() && (c == "S" || c == "B") { fs = vorher; }
         if res.is_err() { sim.cut_at = -1; status(&mut out, "CUT", 0, &fs, &sim, &leg); }
     }
 }

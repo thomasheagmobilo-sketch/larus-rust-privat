@@ -7,6 +7,10 @@ const POWER: u32 = SDIO; const CLKCR: u32 = SDIO + 4; const ARG: u32 = SDIO + 8;
 const RESP1: u32 = SDIO + 0x14; const DTIMER: u32 = SDIO + 0x24; const DLEN: u32 = SDIO + 0x28; const DCTRL: u32 = SDIO + 0x2C;
 const STA: u32 = SDIO + 0x34; const ICR: u32 = SDIO + 0x38; const FIFO: u32 = SDIO + 0x80;
 
+/// alle statischen Flags loeschen: Bits 0 bis 10, einschliesslich STBITERRC (Bit 9). Ohne dieses Bit bliebe ein Startbitfehler
+/// stehen und jeder weitere Block gaelte als fehlerhaft.
+const ICR_ALL: u32 = 0x7FF;
+
 static mut RCA: u32 = 0;
 static mut SDHC: bool = false;
 static mut READY: bool = false;
@@ -14,38 +18,59 @@ static mut SECTORS: u32 = 0;
 #[no_mangle] pub static mut SD_STATUS: u32 = 0;
 
 fn command(idx: u32, arg: u32, resp: u32) -> Result<(), u32> {
-    wr(ICR, 0x5FF);
+    wr(ICR, ICR_ALL);
     wr(ARG, arg);
     wr(CMD, idx | (resp << 6) | (1 << 10));
     let t = millis();
     loop {
         let s = rd(STA);
-        if s & (1 << 2) != 0 { wr(ICR, 0x5FF); return Err(2); }          // CTIMEOUT
-        if s & (1 << 6) != 0 || (resp == 0 && s & (1 << 7) != 0) { wr(ICR, 0x5FF); return Ok(()); } // CMDREND / CMDSENT
-        if s & 1 != 0 && resp == 1 && idx == 41 { wr(ICR, 0x5FF); return Ok(()); }  // R3 hat keine CRC
-        if s & 1 != 0 { wr(ICR, 0x5FF); return Err(1); }                 // CCRCFAIL
+        if s & (1 << 2) != 0 { wr(ICR, ICR_ALL); return Err(2); }          // CTIMEOUT
+        if s & (1 << 6) != 0 || (resp == 0 && s & (1 << 7) != 0) { wr(ICR, ICR_ALL); return Ok(()); } // CMDREND / CMDSENT
+        if s & 1 != 0 && resp == 1 && idx == 41 { wr(ICR, ICR_ALL); return Ok(()); }  // R3 hat keine CRC
+        if s & 1 != 0 { wr(ICR, ICR_ALL); return Err(1); }                 // CCRCFAIL
         if millis().wrapping_sub(t) > 500 { return Err(3); }
     }
 }
 
+/// Ergebnis eines Anlaufschritts
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Init { Busy, Ready, NoCard, Failed }
+static mut SD2: bool = false;
+static mut INIT_START: u32 = 0;
+
 pub fn init() -> bool {
+    let mut r = init_start();
+    while r == Init::Busy { crate::hw::wdt_feed(); r = init_poll(); }
+    r == Init::Ready
+}
+/// Karte gilt als abgemeldet, bis ein neuer Anlauf gelingt; Zugriffe scheitern bis dahin sofort statt mit Zeitueberschreitung
+pub fn invalidate() { unsafe { READY = false; SD_STATUS = 0; } }
+
+/// Anlauf beginnen: Schnittstelle neu starten, CMD0, CMD8. Danach `init_poll` bis zum Ende aufrufen (die Karte braucht dafuer bis zu 1 s).
+pub fn init_start() -> Init {
+    invalidate();
     modify(RCC_APB2ENR, 0, 1 << 11);
+    wr(DCTRL, 0); wr(CLKCR, 0); wr(POWER, 0);
     for p in 8..=12 { gpio_af(GPIOC, p, 12, false, true); }
     gpio_af(GPIOD, 2, 12, false, true);
     wr(POWER, 3);
     wr(CLKCR, (1 << 8) | 118);              // CLKEN, ca. 400 kHz (Initialisierung)
     crate::hw::delay_ms(2);
-    if command(0, 0, 0).is_err() { return false; }
-    let sd2 = command(8, 0x1AA, 1).is_ok();
-    let mut ocr = 0u32;
-    let t = millis();
-    loop {
-        if command(55, 0, 1).is_err() { return false; }
-        let _ = command(41, 0x40FF_8000 | if sd2 { 0 } else { 0 }, 1);
-        ocr = rd(RESP1);
-        if ocr & (1 << 31) != 0 { break; }
-        if millis().wrapping_sub(t) > 1000 { return false; }
-    }
+    if command(0, 0, 0).is_err() { return Init::NoCard; }
+    unsafe { SD2 = command(8, 0x1AA, 1).is_ok(); INIT_START = millis(); }
+    Init::Busy
+}
+/// ein Schritt: ACMD41 abfragen; ist die Karte bereit, den Rest des Anlaufs erledigen
+pub fn init_poll() -> Init {
+    // ohne Antwort auf CMD55 steckt keine Karte
+    if command(55, 0, 1).is_err() { return Init::NoCard; }
+    // HCS (Bit 30) nur nach beantwortetem CMD8 (SD-Spezifikation 4.2.3)
+    let _ = command(41, 0x00FF_8000 | if unsafe { SD2 } { 1 << 30 } else { 0 }, 1);
+    let ocr = rd(RESP1);
+    if ocr & (1 << 31) != 0 { return if init_finish(ocr) { Init::Ready } else { Init::Failed }; }
+    if millis().wrapping_sub(unsafe { INIT_START }) > 1000 { Init::Failed } else { Init::Busy }
+}
+fn init_finish(ocr: u32) -> bool {
     unsafe { SDHC = ocr & (1 << 30) != 0; }
     if command(2, 0, 3).is_err() { return false; }
     if command(3, 0, 1).is_err() { return false; }
@@ -67,9 +92,25 @@ pub fn init() -> bool {
 
 /// DCRCFAIL, DTIMEOUT, TXUNDERR, RXOVERR, STBITERR: der Block ist nicht gueltig uebertragen
 const DATA_ERR: u32 = (1 << 1) | (1 << 3) | (1 << 4) | (1 << 5) | (1 << 9);
-fn data_error() -> bool { if rd(STA) & DATA_ERR != 0 { wr(DCTRL, 0); wr(ICR, 0x5FF); true } else { false } }
+fn data_error() -> bool { if rd(STA) & DATA_ERR != 0 { wr(DCTRL, 0); wr(ICR, ICR_ALL); true } else { false } }
 
 fn addr(sector: u32) -> u32 { if unsafe { SDHC } { sector } else { sector * 512 } }
+
+/// Uebertragungsfehler einzelner Bloecke wiederholen. Danach gilt die Karte als abgemeldet: der Logger baut sie neu auf (storage.rs),
+/// und FatFs wartet nicht bei jedem weiteren Zugriff auf Zeitueberschreitungen.
+fn with_retry(mut f: impl FnMut() -> bool) -> bool {
+    let t = millis();
+    for _ in 0..3 {
+        crate::hw::wdt_feed();
+        if f() { return true; }
+        unsafe { SD_RETRIES += 1; }
+        if millis().wrapping_sub(t) > 1000 || !wait_tran() { break; }
+    }
+    invalidate();
+    false
+}
+/// wiederholte Bloecke
+#[no_mangle] pub static mut SD_RETRIES: u32 = 0;
 
 fn read_block(sector: u32, out: &mut [u8]) -> bool {
     wr(DTIMER, 0xFFFF_FFFF); wr(DLEN, 512);
@@ -83,7 +124,7 @@ fn read_block(sector: u32, out: &mut [u8]) -> bool {
     }
     while rd(STA) & (1 << 10) == 0 { if data_error() { return false; } if millis().wrapping_sub(t) > 500 { return false; } }
     if data_error() { return false; }
-    wr(ICR, 0x5FF);
+    wr(ICR, ICR_ALL);
     true
 }
 fn write_block(sector: u32, data: &[u8]) -> bool {
@@ -97,10 +138,13 @@ fn write_block(sector: u32, data: &[u8]) -> bool {
     }
     while rd(STA) & (1 << 10) == 0 { if data_error() { return false; } if millis().wrapping_sub(t) > 500 { return false; } }
     if data_error() { return false; }
-    wr(ICR, 0x5FF);
+    wr(ICR, ICR_ALL);
     // Programmierzeit der Karte abwarten (CMD13, Zustand "tran"). Zeitlimit nach SD-Spezifikation (Schreib-Busy SDHC 250 ms,
     // SDXC 500 ms). Vorher 1000 Abfragen: bei 24 MHz dauert CMD13 samt Antwort nur ca. 7 us -> nach ca. 7-10 ms "Fehler",
     // und ein Schreibfehler beendet das Log fuer den ganzen Flug.
+    wait_tran()
+}
+fn wait_tran() -> bool {
     let rca = unsafe { RCA };
     let t = millis();
     loop {
@@ -116,12 +160,23 @@ fn write_block(sector: u32, data: &[u8]) -> bool {
     if !unsafe { READY } { let _ = init(); }
     disk_status(p)
 }
-#[no_mangle] pub extern "C" fn get_fattime() -> u32 { (46 << 25) | (12 << 21) | (20 << 16) }
+/// Zeitstempel der Dateien (UTC vom GNSS). Vor dem ersten Fix 1.1.1980 (kleinstes FAT-Datum), danach die letzte bekannte Zeit.
+#[no_mangle] pub extern "C" fn get_fattime() -> u32 {
+    static mut LAST: u32 = (1 << 21) | (1 << 16);
+    let b = unsafe { &(*(&raw const crate::comm::coordinates)).0 };
+    let v = |k: usize| b[k] as u32;
+    unsafe {
+        if v(43) & 1 != 0 && v(37) >= 1 && v(37) <= 12 && v(38) >= 1 {
+            LAST = ((2000 + v(36) - 1980) << 25) | (v(37) << 21) | (v(38) << 16) | (v(39) << 11) | (v(40) << 5) | (v(41) >> 1);
+        }
+        LAST
+    }
+}
 #[no_mangle] pub unsafe extern "C" fn disk_read(_p: u8, buf: *mut u8, sector: u32, count: u32) -> i32 {
     if !READY { return 3; }
     for i in 0..count {
         let b = core::slice::from_raw_parts_mut(buf.add(512 * i as usize), 512);
-        if !read_block(sector + i, b) { return 1; }
+        if !with_retry(|| read_block(sector + i, b)) { return 1; }
     }
     0
 }
@@ -129,7 +184,7 @@ fn write_block(sector: u32, data: &[u8]) -> bool {
     if !READY { return 3; }
     for i in 0..count {
         let b = core::slice::from_raw_parts(buf.add(512 * i as usize), 512);
-        if !write_block(sector + i, b) { return 1; }
+        if !with_retry(|| write_block(sector + i, b)) { return 1; }
     }
     0
 }

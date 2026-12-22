@@ -77,7 +77,9 @@ Grenzen dieser Tests:
 - CAN-Austausch zwischen Upload-Blöcken störe den STM32: die Gegenstelle behandelt ihn unabhängig von der Upload-Sitzung.
 - CRASHDUMP ohne Uhrzeit wird überschrieben: macht das Original genauso (Unterschied bleibt: C++ kennt die Zeit meist).
 - PWR-Spannungsstufe nicht gesetzt: der Wert nach dem Reset ist bereits der richtige.
-- Pinbelegung, CAN-Zeiten, DMA-Zuordnung, IMU- und Druckformeln: beim Lesen keine Abweichung.
+- CAN-Zeiten, DMA-Zuordnung, IMU- und Druckformeln: beim Lesen keine Abweichung.
+- **Berichtigt (22.12.2026, `GEGENPRUEFUNG_3.md`):** Hier stand auch "Pinbelegung". Das war falsch: SCL von I2C1 (Pitot) lag in
+  Rust auf PB6 statt PB8. Der Bus hätte auf der Sensorbox nicht funktioniert; Renode bildet Pins nicht nach.
 
 ## Zur ersten Gegenprüfung
 

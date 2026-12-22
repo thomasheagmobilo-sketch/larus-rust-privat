@@ -1,5 +1,5 @@
 From e63e334f300781f231178c3e6cf61711e3223995 Mon Sep 17 00:00:00 2001
-From: thomas <thomas@stavion.local>
+From: Nutzer <noreply@users.noreply.github.com>
 Date: Fri, 18 Dec 2026 17:49:40 +0100
 Subject: [PATCH] Stufe 2: atmosphere_t und variometer_t optional
  (LARUS_RS_ATMOSPHERE/LARUS_RS_VARIOMETER) als Huelle um die Rust-Bibliothek

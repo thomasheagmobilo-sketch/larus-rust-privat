@@ -12,6 +12,11 @@
 //! (Flash kann nur Bits loeschen: Ziel &= Wert) und `Flash::erase_page`.
 #![no_std]
 
+#[cfg(test)]
+extern crate std;
+#[cfg(test)]
+mod tests;
+
 include!("crc16_table.rs");
 
 /// Woerter je Seite (0x20000 Byte)
@@ -28,6 +33,15 @@ const NONE: u32 = u32::MAX;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct FlashError;
+
+/// Fehler beim Start (`recover_and_initialize_flash`)
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RecoverError {
+    Flash,
+    /// Daten im Format der allerersten Firmware vorhanden, der Aufrufer kann sie nicht uebernehmen: nichts geloescht
+    LegacyData,
+}
+impl From<FlashError> for RecoverError { fn from(_: FlashError) -> Self { RecoverError::Flash } }
 
 pub trait Flash {
     /// Wort lesen (Index ausserhalb 0..FLASH_WORDS liefert der Aufrufer nie)
@@ -106,6 +120,7 @@ pub enum Src<'a> {
     Flash(usize),
 }
 
+#[derive(Clone)]
 pub struct EepromFs<const N: usize> {
     head: usize,
     free_space: usize,
@@ -184,7 +199,17 @@ impl<const N: usize> EepromFs<N> {
         if n_data(w) == crc as u32 { Some(cand) } else { None }
     }
 
+    /// Nach einem Programmierfehler: der angefangene Satz (Knoten `node`, `len` Woerter) belegt Flash, der nicht noch einmal
+    /// beschrieben werden darf (nur Bits loeschen: das Ergebnis waere ein UND aus beiden Saetzen). Freien Platz deshalb so
+    /// bestimmen, wie ihn der naechste Start findet; ist der Kopf unbrauchbar, gilt die Seite als voll (der Start verdichtet sie).
+    fn skip_failed_record<F: Flash>(&mut self, f: &F, node: usize, len: usize) {
+        let next = self.find_current_free_space(f);
+        let blank = (next..(node + len).min(self.tail)).all(|w| rd(f, w) == ERASED_WORD);
+        self.free_space = if blank && (next >= self.tail || rd(f, next) == ERASED_WORD) { next } else { self.tail };
+    }
+
     /// store_data fuer Wortdaten (`n` >= 1). Ok(None): kein Platz mehr.
+    /// Err: der Satz ist ungueltig, der bisherige Wert gilt weiter; der naechste Aufruf schreibt dahinter.
     pub fn store_words<F: Flash>(&mut self, f: &mut F, id: usize, n: usize, data: Src) -> Result<Option<usize>, FlashError> {
         let get = |f: &F, i: usize| -> u32 {
             match &data { Src::Slice(s) => s[i], Src::Flash(a) => rd(f, a + i) }
@@ -202,11 +227,13 @@ impl<const N: usize> EepromFs<N> {
             crc = crc16((w >> 16) as u16, crc);
         }
         let d = crc16((id as u32 + (size << 8)) as u16, crc) as u32;
-        f.program(node, mk_node(id as u32, size, d))?;
+        let mut r = f.program(node, mk_node(id as u32, size, d));
         for i in 0..n {
+            if r.is_err() { break; }
             let w = get(f, i);
-            f.program(node + 1 + i, w)?;
+            r = f.program(node + 1 + i, w);
         }
+        if let Err(e) = r { self.skip_failed_record(f, node, n + 1); return Err(e); }
         self.registry[id] = node as u32;
         self.free_space += n + 1;
         Ok(Some(node))
@@ -232,7 +259,7 @@ impl<const N: usize> EepromFs<N> {
         }
         let node = self.free_space;
         if node + 1 >= self.tail { return Ok(false); }
-        f.program(node, pack_short(id as u32, 1, value))?;
+        if let Err(e) = f.program(node, pack_short(id as u32, 1, value)) { self.skip_failed_record(f, node, 1); return Err(e); }
         self.registry[id] = node as u32;
         self.free_space += 1;
         Ok(true)
@@ -350,18 +377,46 @@ pub fn file_system_page_swap<F: Flash, const N: usize>(fs: &mut EepromFs<N>, f: 
 /// Aufrufe des (hier nicht nachgebauten) Alt-Import-Pfades der allerersten Firmware.
 /// `from_page_word`: Wortindex, ab dem die alten Daten stehen; `words`: Laenge.
 pub trait LegacyImport<F: Flash, const N: usize> {
+    /// false: der Aufrufer kann das alte Format nicht lesen; dann wird nichts geloescht, was solche Daten enthaelt
+    fn can_import(&self) -> bool { true }
     fn import(&mut self, fs: &mut EepromFs<N>, f: &mut F, from_word: usize, words: usize);
 }
-/// Standard: Alt-Import fehlt (Aufruf wird vermerkt, sonst nichts getan; wie der Stub im C++-Pruefstand).
+/// Nur fuer den Vergleich mit dem C++-Pruefstand: zaehlt den Aufruf und uebernimmt nichts (wie der dortige Stub). Die alten Daten
+/// sind danach geloescht, deshalb nicht in der Firmware verwenden: dort gilt `RefuseLegacy`.
 pub struct NoLegacy(pub u32);
 impl<F: Flash, const N: usize> LegacyImport<F, N> for NoLegacy {
     fn import(&mut self, _fs: &mut EepromFs<N>, _f: &mut F, _from: usize, _words: usize) { self.0 += 1; }
 }
 
+/// Firmware: der Alt-Import ist nicht umgesetzt, also alte Daten unangetastet lassen (`RecoverError::LegacyData`).
+pub struct RefuseLegacy;
+impl<F: Flash, const N: usize> LegacyImport<F, N> for RefuseLegacy {
+    fn can_import(&self) -> bool { false }
+    fn import(&mut self, _fs: &mut EepromFs<N>, _f: &mut F, _from: usize, _words: usize) {}
+}
+
+/// Enthaelt der Bereich hinter dem Statuswort Saetze? (Nur Nullen oder geloescht: leerer Speicher, etwa im Simulator.)
+fn has_legacy_records<F: Flash>(f: &F, from: usize, words: usize) -> bool {
+    (from + 1..from + words).any(|w| { let v = rd(f, w); v != 0 && v != ERASED_WORD })
+}
+/// Ohne Alt-Import: Seiten im alten Format erkennen, bevor etwas geloescht wird. Leere Seiten mit Statuswort 0 werden geloescht,
+/// damit danach nur noch Zustaende des neuen Formats vorkommen.
+fn refuse_legacy<F: Flash>(f: &mut F) -> Result<(), RecoverError> {
+    // altes Layout im hinteren Teil von Seite 1 (0x080F8000), der Seitenanfang ist dann leer
+    let tail = rd(f, 0xE000) & 0xffff == 0 && rd(f, PAGE_1) == ERASED_WORD && rd(f, PAGE_1 + 1) == ERASED_WORD;
+    let first = [rd(f, PAGE_0) & 0xffff == 0, rd(f, PAGE_1) & 0xffff == 0];
+    if (tail && has_legacy_records(f, 0xE000, 0x2000)) || (first[0] && has_legacy_records(f, PAGE_0, PAGE_WORDS))
+        || (first[1] && has_legacy_records(f, PAGE_1, PAGE_WORDS)) { return Err(RecoverError::LegacyData); }
+    if first[0] { erase_sector(f, 0)?; }
+    if first[1] || tail { erase_sector(f, 1)?; }
+    Ok(())
+}
+
 /// `recover_and_initialize_flash`: Start-Wiederherstellung in allen Zustaenden.
 pub fn recover_and_initialize_flash<F: Flash, const N: usize, L: LegacyImport<F, N>>(
     fs: &mut EepromFs<N>, f: &mut F, legacy: &mut L,
-) -> Result<(), FlashError> {
+) -> Result<(), RecoverError> {
+    if !legacy.can_import() { refuse_legacy(f)?; }
     let lo16 = |f: &F, w: usize| rd(f, w) & 0xffff;
     // Stromausfall im Seitentausch: beide Seiten belegt (kein Alt-Layout)
     if rd(f, PAGE_0) != ERASED_WORD && rd(f, PAGE_1) != ERASED_WORD && lo16(f, PAGE_0) != 0 && lo16(f, PAGE_1) != 0 {

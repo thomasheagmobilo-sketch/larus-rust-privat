@@ -5,6 +5,7 @@ pub const I2C1: u32 = 0x4000_5400;
 pub const I2C2: u32 = 0x4000_5800;
 const CR1: u32 = 0; const CR2: u32 = 4; const DR: u32 = 0x10; const SR1: u32 = 0x14; const SR2: u32 = 0x18; const CCR: u32 = 0x1C; const TRISE: u32 = 0x20;
 const PE: u32 = 1 << 0; const START: u32 = 1 << 8; const STOP: u32 = 1 << 9; const ACK: u32 = 1 << 10; const POS: u32 = 1 << 11; const SWRST: u32 = 1 << 15;
+const BUSY: u32 = 1 << 1; // SR2
 const SB: u32 = 1 << 0; const ADDR: u32 = 1 << 1; const BTF: u32 = 1 << 2; const RXNE: u32 = 1 << 6; const TXE: u32 = 1 << 7; const AF: u32 = 1 << 10;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -27,10 +28,11 @@ fn free_bus(scl: u32, sda: u32) {
 }
 
 pub fn init(i2c: u32) {
-    if i2c == I2C1 { free_bus(6, 7); } else { free_bus(10, 11); }
+    // I2C1: SCL = PB8, SDA = PB7 (main.h der C++-Firmware); I2C2: PB10/PB11
+    if i2c == I2C1 { free_bus(8, 7); } else { free_bus(10, 11); }
     if i2c == I2C1 {
         modify(RCC_APB1ENR, 0, 1 << 21);
-        gpio_af(GPIOB, 6, 4, true, true);
+        gpio_af(GPIOB, 8, 4, true, true);
         gpio_af(GPIOB, 7, 4, true, true);
     } else {
         modify(RCC_APB1ENR, 0, 1 << 22);
@@ -52,7 +54,24 @@ fn wait_flag(i2c: u32, flag: u32) -> Result<(), I2cError> {
     Ok(())
 }
 
-fn start(i2c: u32, addr: u8) -> Result<(), I2cError> {
+/// Die STOP-Bedingung laeuft noch, wenn die Software schon weiter ist. Solange CR1.STOP steht, darf CR1 nicht geschrieben
+/// werden (RM0090), und ein START auf dem belegten Bus ginge verloren (I2C_PrepareTransfer in i2c.c wartet auf BUSY = 0).
+fn wait_stop_done(i2c: u32) -> Result<(), I2cError> {
+    let t = millis();
+    while rd(i2c + CR1) & STOP != 0 { if millis().wrapping_sub(t) > TIMEOUT_MS { return Err(I2cError::Timeout); } }
+    Ok(())
+}
+fn wait_idle(i2c: u32) -> Result<(), I2cError> {
+    wait_stop_done(i2c)?;
+    let t = millis();
+    while rd(i2c + SR2) & BUSY != 0 { if millis().wrapping_sub(t) > TIMEOUT_MS { return Err(I2cError::Timeout); } }
+    Ok(())
+}
+
+/// Start auf freiem Bus
+fn start(i2c: u32, addr: u8) -> Result<(), I2cError> { wait_idle(i2c)?; start_cond(i2c, addr) }
+/// Start oder wiederholter Start (dann ist der Bus zu Recht belegt)
+fn start_cond(i2c: u32, addr: u8) -> Result<(), I2cError> {
     modify(i2c + CR1, 0, START);
     wait_flag(i2c, SB)?;
     wr(i2c + DR, addr as u32);
@@ -116,6 +135,7 @@ fn receive_body(i2c: u32, buf: &mut [u8]) -> Result<(), I2cError> {
             buf[i] = rd(i2c + DR) as u8;
         }
     }
+    wait_stop_done(i2c)?;
     modify(i2c + CR1, POS, ACK);
     Ok(())
 }
@@ -132,6 +152,6 @@ pub fn read_register(i2c: u32, addr: u8, reg: u8, buf: &mut [u8]) -> Result<(), 
     wait_flag(i2c, TXE)?;
     wr(i2c + DR, reg as u32);
     wait_flag(i2c, BTF)?;
-    start(i2c, addr | 1)?;
+    start_cond(i2c, addr | 1)?;
     receive_body(i2c, buf)
 }

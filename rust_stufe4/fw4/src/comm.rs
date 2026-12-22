@@ -28,7 +28,9 @@ pub struct RawCoordinates(pub [u8; 72]);   // D_GNSS_coordinates_t der C++-Firmw
 #[no_mangle] pub static mut system_state: u32 = 0;
 #[no_mangle] pub static mut LOGGER_EVENTS: u32 = 0;
 #[no_mangle] pub static mut LAST_EVENT: u32 = 0;
-/// nicht initialisiert (Renode-RAM ist 0): Wert != 0 ueberschreibt GNSS_CONFIGURATION (Simulator-Hilfe)
+/// nicht initialisiert (Renode-RAM ist 0): Wert != 0 ueberschreibt GNSS_CONFIGURATION. Nur im Wiedergabe-Bau: auf echter Hardware
+/// ist nicht initialisiertes RAM nach dem Einschalten zufaellig.
+#[cfg(feature = "replay")]
 #[link_section = ".uninit.GNSS_CFG_OVERRIDE"]
 #[no_mangle] pub static mut GNSS_CFG_OVERRIDE: MaybeUninit<f32> = MaybeUninit::uninit();
 
@@ -55,14 +57,17 @@ impl FwHost {
 }
 
 fn gnss_cfg() -> f32 {
-    let o = unsafe { core::ptr::read_volatile(GNSS_CFG_OVERRIDE.as_ptr()) };
-    if o >= 1.0 && o <= 4.0 { o } else { crate::config::conf(Conf::GnssConfiguration) }
+    #[cfg(feature = "replay")]
+    { let o = unsafe { core::ptr::read_volatile(GNSS_CFG_OVERRIDE.as_ptr()) }; if o >= 1.0 && o <= 4.0 { return o; } }
+    crate::config::conf(Conf::GnssConfiguration)
 }
+/// gerundet und begrenzt wie `GNSS_configuration` in communicator.cpp: ausserhalb 1..4 gilt 1
+fn gnss_type(config: f32) -> u32 { if config >= 1.0 && config <= 4.0 { (config + 0.5) as u32 } else { 1 } }
 
 impl Host for FwHost {
     fn config(&self, id: Conf) -> f32 {
         match id {
-            Conf::GnssConfiguration => { let o = unsafe { core::ptr::read_volatile(GNSS_CFG_OVERRIDE.as_ptr()) }; if o >= 1.0 && o <= 4.0 { o } else { crate::config::conf(id) } }
+            Conf::GnssConfiguration => gnss_cfg(),
             _ => crate::config::conf(id),
         }
     }
@@ -83,8 +88,9 @@ impl Host for FwHost {
 }
 
 static mut ORG: MaybeUninit<Organizer<FwHost>> = MaybeUninit::uninit();
-static mut STATE: Cycle = Cycle { have_first_fix: false, gnss_watchdog: 0, sync10: 10 };
-struct Cycle { have_first_fix: bool, gnss_watchdog: u32, sync10: u32 }
+static mut STATE: Cycle = Cycle { have_first_fix: false, gnss_watchdog: 0, sync10: 10, gnss_type: 1 };
+/// `gnss_type`: beim Start gerundeter Empfaengertyp; der Rohwert (z. B. 1.4) entschied sonst anders als der Navigator
+struct Cycle { have_first_fix: bool, gnss_watchdog: u32, sync10: u32, gnss_type: u32 }
 
 fn f32_at(b: &[u8; 72], o: usize) -> f32 { f32::from_le_bytes([b[o], b[o + 1], b[o + 2], b[o + 3]]) }
 fn f64_at(b: &[u8; 72], o: usize) -> f64 { let mut a = [0u8; 8]; a.copy_from_slice(&b[o..o + 8]); f64::from_le_bytes(a) }
@@ -162,8 +168,8 @@ pub fn init_before() {
     report_horizon_availability();
     let o = org();
     o.initialize_before_measurement();
-    let t = gnss_cfg();
-    let t = if t >= 1.0 && t <= 4.0 { (t + 0.5) as u32 } else { 1 };
+    let t = gnss_type(gnss_cfg());
+    unsafe { STATE.gnss_type = t; }
     o.navigator.set_gnss_type(GnssType::from_index(t));
 }
 /// Nach der 1-s-Wartezeit
@@ -271,8 +277,7 @@ pub fn cycle() {
         sys_set(GNSS_AVAILABLE);
         let c = coords();
         o.update_gnss_data(&c);
-        let cfg = gnss_cfg();
-        if cfg > 1.0 && cfg != 3.0 { sys_set(D_GNSS_AVAILABLE); }
+        if st.gnss_type > 1 && st.gnss_type != 3 { sys_set(D_GNSS_AVAILABLE); }
         if !st.have_first_fix && (c.c.sat_fix_type & 1) != 0 {
             st.have_first_fix = true;
             o.update_magnetic_induction_data(c.latitude, c.longitude);

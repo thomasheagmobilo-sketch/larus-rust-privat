@@ -5,7 +5,7 @@ name: ESP32-Firmware (Bau)
 on:
   push:
     branches: [main]
-    paths: ["rust_stufe3/esp/**", "rust_stufe3/crates/**", ".github/workflows/esp.yml"]
+    paths: ["rust_stufe3/esp/**", "rust_stufe3/crates/**", "ci/esp_stack.py", ".github/workflows/esp.yml"]
   workflow_dispatch:
 
 permissions:
@@ -38,6 +38,7 @@ jobs:
       - name: Bauen
         working-directory: rust_stufe3/esp
         run: |
+          set -o pipefail
           . "$RUNNER_TEMP/export-esp.sh"
           sed -i "s#<BAU>/larus/rust_stufe3/esp#$PWD#" sdkconfig.defaults
           export ESP_IDF_TOOLS_INSTALL_DIR=global
@@ -47,3 +48,5 @@ jobs:
           # Programm muss in eine OTA-Partition passen (partitions.csv: 0x1E0000)
           xtensa-esp32-elf-size target/xtensa-esp32-espidf/release/larus_esp | tee size.txt
           awk 'NR==2 {n = $1 + $2; print "Programmgroesse", n, "von", 1966080; exit (n > 0 && n < 1966080) ? 0 : 1}' size.txt
+          # Stack-Rahmen: Hauptaufgabe 24576 Byte, HTTP-Aufgabe 16384 Byte
+          python3 ../../ci/esp_stack.py target/xtensa-esp32-espidf/release/larus_esp 6000

@@ -6,7 +6,8 @@ use larus_web::Platform;
 use crate::netio::NmeaEsp;
 use crate::wifi::EspWifiPlat;
 
-pub const GIT_TAG_INFO: &str = "0.8.2-38-gff0a8bd";
+/// Kennung dieses Baus (build.rs): Version der App und Stand der Quellen, nicht die der C++-Firmware
+pub const GIT_TAG_INFO: &str = env!("LARUS_ESP_VERSION");
 
 pub struct AppPlat {
     pub cfg: WifiConfig,

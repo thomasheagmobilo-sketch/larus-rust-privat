@@ -3,7 +3,7 @@
 #![allow(static_mut_refs)]
 use crate::flash::InternalFlash;
 use larus_algo::nav_organizer::Conf;
-use larus_eeprom::{file_system_page_swap, recover_and_initialize_flash, EepromFs, NoLegacy, LOWEST_UNUSED_EEPROM_ID as N, PAGE_WORDS};
+use larus_eeprom::{recover_and_initialize_flash, EepromFs, RecoverError, RefuseLegacy, LOWEST_UNUSED_EEPROM_ID as N};
 
 mod ini { include!("../../ini_parse.rs"); }
 pub use ini::PARAMS;
@@ -11,15 +11,24 @@ pub use ini::PARAMS;
 static mut FS: EepromFs<N> = EepromFs::<N>::new(0, 0);
 static mut READY: bool = false;
 #[no_mangle] pub static mut CFG_WRITES: u32 = 0;
+/// nicht gespeicherte Werte (Seite voll oder Flash-Fehler)
+#[no_mangle] pub static mut CFG_WRITE_ERRORS: u32 = 0;
 
 pub fn ready() -> bool { unsafe { READY } }
 
 /// Start: Flash-Wiederherstellung, fehlende Werte mit Vorgaben fuellen. Rueckgabe: false bei Flash-Fehler
 pub fn init() -> bool {
-    let mut f = InternalFlash; let mut leg = NoLegacy(0);
+    let mut f = InternalFlash;
     unsafe {
-        if recover_and_initialize_flash(&mut FS, &mut f, &mut leg).is_err() { READY = false; return false; }
-        READY = true;
+        READY = false;
+        match recover_and_initialize_flash(&mut FS, &mut f, &mut RefuseLegacy) {
+            Ok(()) => READY = true,
+            Err(e) => {
+                // Alt-Import fehlt: die alten Daten bleiben fuer die C++-Firmware stehen, hier gelten die Vorgaben und nichts wird gespeichert
+                if e == RecoverError::LegacyData { crate::hw::puts("CONFIG: EEPROM im alten Format, nicht veraendert\r\n"); }
+                return false;
+            }
+        }
     }
     ensure_integrity()
 }
@@ -39,9 +48,12 @@ fn write_words(id: u32, words: &[u32]) -> bool {
     if !ready() { return false; }
     let mut f = InternalFlash;
     unsafe {
-        // wie das Original: bei weniger als 3/4 Restplatz zuerst Seitenwechsel
-        if FS.get_remaining_space_words() < (PAGE_WORDS - (PAGE_WORDS >> 2)) { if file_system_page_swap(&mut FS, &mut f).is_err() { return false; } }
-        match FS.store_slice(&mut f, id as usize, words) { Ok(true) => { CFG_WRITES += 1; true } _ => false }
+        // Seitenwechsel nur beim Start (recover_and_initialize_flash), wie im Original: das Loeschen eines 128-KB-Sektors haelt die
+        // CPU 1 bis 2 s an. 3/4 einer Seite sind beim Start frei; ist sie voll, wird der Wert nicht gespeichert.
+        if let Ok(true) = FS.store_slice(&mut f, id as usize, words) { CFG_WRITES += 1; return true; }
+        CFG_WRITE_ERRORS += 1;
+        crate::hw::puts("CONFIG: nicht gespeichert, Kennung "); crate::hw::put_u32(id); crate::hw::puts("\r\n");
+        false
     }
 }
 /// Mehrwort-Parameter (Kompass- und Beschleunigungskalibrierung), Kennungen wie persistent_data.h
@@ -117,8 +129,12 @@ pub fn read_ini_from_sd() -> bool {
     if unsafe { larus_ini_open(NAME.as_ptr()) } != 0 { return false; }
     let angles = || Some([read(1)?, read(2)?, read(3)?]);
     let old_angles = angles();
-    let used = ini::read_init_file(|| { let c = unsafe { larus_ini_getc() }; if c < 0 { None } else { Some(c as u8) } },
+    // -1 = Dateiende, -2 = Lesefehler: dann ist nur ein Teil angewendet, die Datei bleibt fuer den naechsten Start stehen
+    let mut read_error = false;
+    let used = ini::read_init_file(|| { let c = unsafe { larus_ini_getc() }; if c == -2 { read_error = true; } if c < 0 { None } else { Some(c as u8) } },
                                    &mut |id| read(id), &mut |id, v| write(id, v));
+    let used = used && !read_error;
+    if read_error { crate::hw::puts("ini: Lesefehler, Datei bleibt\r\n"); }
     unsafe { larus_ini_close(); }
     // neue Einbaulage: die gespeicherte Kompass-Matrix muss mitdrehen (uSD_handler.cpp)
     if let (Some(a), Some(b)) = (old_angles, angles()) { rotate_compass(&a, &b); }

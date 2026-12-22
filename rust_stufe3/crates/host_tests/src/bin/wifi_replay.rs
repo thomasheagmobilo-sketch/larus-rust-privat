@@ -89,5 +89,6 @@ fn main() {
         if let Some(b) = p.bad.take() { fails += 1; if fails <= 5 { eprintln!("ABWEICHUNG {} {}: {}", path, cur.join(" ").chars().take(70).collect::<String>(), b); } }
     }
     println!("{} Aufrufe {} Ereignisse {} Abweichungen", calls, p.n, fails);
-    std::process::exit((fails != 0) as i32);
+    if calls == 0 || p.n == 0 { eprintln!("Spur ohne Aufrufe oder Ereignisse: nichts geprueft"); }
+    std::process::exit((fails != 0 || calls == 0 || p.n == 0) as i32);
 }

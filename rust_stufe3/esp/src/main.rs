@@ -3,6 +3,7 @@ mod app;
 mod hal;
 mod http;
 mod netio;
+mod spp;
 mod wifi;
 
 use std::sync::{Arc, Mutex};
@@ -10,6 +11,7 @@ use esp_idf_svc::eventloop::EspSystemEventLoop;
 use esp_idf_svc::hal::peripherals::Peripherals;
 use esp_idf_svc::hal::uart::{config::Config as UartCfg, UartDriver};
 use esp_idf_svc::hal::units::Hertz;
+use esp_idf_svc::http::server::EspHttpServer;
 use esp_idf_svc::nvs::{EspDefaultNvsPartition, EspNvs};
 use esp_idf_svc::sys::*;
 use esp_idf_svc::wifi::EspWifi;
@@ -33,20 +35,25 @@ fn ap_identity(nvs: &EspDefaultNvsPartition) -> (String, String) {
     for (i, b) in mac.iter().enumerate() { m |= (*b as u64) << (8 * i); }
     let ssid = larus_core::identity::ssid_from_efuse_mac(m);
     let mut pw = String::new();
-    if let Ok(n) = EspNvs::new(nvs.clone(), larus_core::identity::NVS_NAMESPACE, true) {
+    let store = EspNvs::new(nvs.clone(), larus_core::identity::NVS_NAMESPACE, true).ok();
+    if let Some(n) = &store {
         let mut buf = [0u8; 80];
         if let Ok(Some(s)) = n.get_str(larus_core::identity::NVS_KEY_PASSWORD, &mut buf) { pw = s.to_string(); }
-        if pw.is_empty() {
-            // Vor dem Start von WLAN/Bluetooth ist esp_random() nur ein Pseudozufall. C++ schaltet deshalb vorher WiFi.mode(WIFI_AP)
-            // ein; hier liefert die SAR-ADC-Quelle des Bootloaders die Entropie (vor dem WLAN-Start wieder aus).
-            let mut r = [0u8; 10];
-            unsafe {
-                bootloader_random_enable();
-                esp_fill_random(r.as_mut_ptr() as *mut _, r.len());
-                bootloader_random_disable();
-            }
-            pw = larus_core::identity::password_from_random(&r);
-            let _ = n.set_str(larus_core::identity::NVS_KEY_PASSWORD, &pw);
+    }
+    // Auch ohne NVS ein Zufallspasswort (wie das Original), sonst stuende der Access Point offen im Netz
+    if pw.is_empty() {
+        // Vor dem Start von WLAN/Bluetooth ist esp_random() nur ein Pseudozufall. C++ schaltet deshalb vorher WiFi.mode(WIFI_AP)
+        // ein; hier liefert die SAR-ADC-Quelle des Bootloaders die Entropie (vor dem WLAN-Start wieder aus).
+        let mut r = [0u8; 10];
+        unsafe {
+            bootloader_random_enable();
+            esp_fill_random(r.as_mut_ptr() as *mut _, r.len());
+            bootloader_random_disable();
+        }
+        pw = larus_core::identity::password_from_random(&r);
+        match &store {
+            Some(n) if n.set_str(larus_core::identity::NVS_KEY_PASSWORD, &pw).is_ok() => {}
+            _ => log::error!("WLAN-Passwort nicht gespeichert: gilt nur bis zum naechsten Start"),
         }
     }
     (ssid, pw)
@@ -55,6 +62,14 @@ fn ap_identity(nvs: &EspDefaultNvsPartition) -> (String, String) {
 fn main() -> anyhow::Result<()> {
     esp_idf_svc::sys::link_patches();
     esp_idf_svc::log::EspLogger::initialize_default();
+    // getrennte, nicht eingebettete Funktionen: der Stack des Aufbaus ist frei, bevor die Hauptschleife beginnt
+    let (app, _server) = aufbau()?;
+    schleife(&app)
+}
+
+/// Hardware, WLAN, Bruecken und Webserver aufbauen.
+#[inline(never)]
+fn aufbau() -> anyhow::Result<(Arc<Mutex<App>>, EspHttpServer<'static>)> {
     let hal = hal::EspHal::new();
     let p = Peripherals::take()?;
     let sys = EspSystemEventLoop::take()?;
@@ -83,12 +98,19 @@ fn main() -> anyhow::Result<()> {
     let mut can = CanBridge::new();
     can.setup();
     let app = Arc::new(Mutex::new(App { web: larus_web::Web::new(link, plat), can, can_net: netio::CanSock::new()? }));
-    let _server = http::start(app.clone())?;
+    let server = http::start(app.clone())?;
     // App-Rollback: die neue Version gilt erst jetzt (WLAN, HTTP-Server, Bruecken stehen) als gut
     unsafe { esp_ota_mark_app_valid_cancel_rollback(); }
-    log::info!("Larus Sensor ESP32 ready, SSID {}", ssid);
-    let mut loops: u32 = 0;
+    // Wortlaut wie wlan_link.ino: scripts/generate_ap_label.py liest SSID und Passwort aus diesen Zeilen (Aufkleber)
+    println!("Larus Sensor ESP32 ready");
+    println!("WiFi AP SSID: {}", ssid);
+    println!("WiFi AP password: {}", password);
+    Ok((app, server))
+}
 
+#[inline(never)]
+fn schleife(app: &Arc<Mutex<App>>) -> ! {
+    let mut loops: u32 = 0;
     loop {
         {
             let mut g = app.lock().unwrap();

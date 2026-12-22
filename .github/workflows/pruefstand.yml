@@ -5,6 +5,7 @@ name: Rust-Pruefstand (Host)
 on:
   push:
     branches: [main]
+    paths-ignore: ["**/*.md"]
   schedule:
     - cron: "30 0 * * *"   # 00:30 UTC = 01:30 MEZ (vor dem Renode-Lauf, damit nie mehr als 4 Jobs gleichzeitig)
   workflow_dispatch:
@@ -22,7 +23,9 @@ concurrency:
 
 jobs:
   basis:
-    runs-on: ubuntu-24.04
+    # ARM wie Mac und Geraet: x86 wandelt zu grosse Zahlen und NaN anders in int um (0x80000000 statt gesaettigt bzw. 0).
+    # Daher kamen dort 10472 Abweichungen, die eine Grundlinie verdeckte. Auf ARM gilt: keine einzige.
+    runs-on: ubuntu-24.04-arm
     timeout-minutes: 25
     env:
       LARUS_CXX: g++
@@ -30,22 +33,29 @@ jobs:
       LARUS_WLAN: ${{ github.workspace }}/ref/sw_esp32/wlan_link
     steps:
       - uses: actions/checkout@v4
-      - name: Stufe 0 - Pruefstand gegen C++-Referenz (Ergebnis = Linux-Grundlinie)
+      - name: Werkzeuge
+        run: |
+          command -v clang++ || { sudo apt-get update -qq; sudo apt-get install -y -qq clang; }
+          command -v cargo || { curl -fsSL https://sh.rustup.rs | sh -s -- -y --profile minimal; echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"; }
+      - name: Stufe 0 - Pruefstand gegen C++-Referenz (keine Abweichung)
         working-directory: rust_stufe0/algo
         run: |
+          set -o pipefail
           export LARUS_SW=$PWD/../../ref/sw_stm32
           cargo build --release -j 4 -p harness --features cmsis
           ./target/release/harness 2>&1 | tee ../../pruefstand_stufe0.txt | tail -3
-          # Auf dem Mac: 0 Abweichungen. Auf x86-Linux weichen sin/cos (Referenz-C-Code) ab; Grundlinie in ci/erwartet_linux_x86.txt
-          diff ../../ci/erwartet_linux_x86.txt ../../pruefstand_stufe0.txt
+          grep -x 'GESAMT abweichende Faelle: 0' ../../pruefstand_stufe0.txt
       - name: Stufe 3 - Tests und Differenzlaeufe (je 20 Seeds)
         working-directory: rust_stufe3
         run: |
+          set -o pipefail
           cargo test --release -j 4
+          F=0
           for s in can client web wifi nmea; do
-            ./run_${s}_diff.sh 1 20 | tee -a ../diff_stufe3.txt
+            echo "== $s" | tee -a ../diff_stufe3.txt
+            ./run_${s}_diff.sh 1 20 2>&1 | tee -a ../diff_stufe3.txt || F=1
           done
-          ! grep -E "mit Abweichung: [1-9]" ../diff_stufe3.txt
+          exit $F
       - name: Stufe 4 - Tests
         working-directory: rust_stufe4
         run: cargo test --release -j 4
@@ -61,7 +71,7 @@ jobs:
   mutanten:
     needs: basis
     if: ${{ github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.mutanten == 'true') }}
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-24.04-arm
     timeout-minutes: 45
     strategy:
       max-parallel: 4

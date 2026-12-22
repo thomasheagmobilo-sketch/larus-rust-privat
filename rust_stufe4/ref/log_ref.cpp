@@ -1,3 +1,4 @@
+// Aufruf: log_ref AUSGABE FIRMWARE-KENNUNG
 // Referenz: ORIGINAL flexible_log_file_t::append_record (Host) erzeugt dieselbe Satzfolge wie fw4/src/sdlog.rs::selftest
 #include <stdio.h>
 #include <string.h>
@@ -13,11 +14,12 @@ struct F : flexible_log_file_t {
   bool close() { return true; }
 };
 static uint32_t w(uint32_t c, uint32_t k) { return c * 0x9E3779B1u ^ k * 0x85EBCA6Bu ^ 0x1234; }
-int main(int, char **argv) {
+int main(int argc, char **argv) {
+  if (argc < 3 || strlen(argv[2]) > 31) return 2;
   out = fopen(argv[1], "wb"); F f;
   uint32_t one = 1; f.append_record(FILE_FORMAT_VERSION, &one, 1);
   uint8_t desc[80]; memset(desc, 0, sizeof desc);
-  strcpy((char *)desc, "0.8.2-155-g412863f");
+  strcpy((char *)desc, argv[2]);
   uint32_t uid[4] = {0x11111111, 0x22222222, 0x33333333, 0x44444444};
   memcpy(desc + 32, uid, 16);
   for (int i = 0; i < 32; i++) desc[48 + i] = (uint8_t)(i * 7 + 1);

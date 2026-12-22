@@ -11,7 +11,7 @@ if c.out.is_empty() { c.last_progress_ms = now; }|||
 c.out.drain(..sent); c.last_progress_ms = now;|||c.out.drain(..sent);
 Err(SendErr::Again) => { if now.wrapping_sub(c.last_progress_ms) >= STALL_TIMEOUT_MS {|||Err(SendErr::Again) => { if now.wrapping_sub(c.last_progress_ms) > STALL_TIMEOUT_MS {
 Err(SendErr::Other) => Self::drop_client(c, n, "send error"),|||Err(SendErr::Other) => {}
-|| self.count >= SEND_QUEUE ||| self.count > SEND_QUEUE |
+\|\| self.count >= SEND_QUEUE \|\| frame|||\|\| self.count > SEND_QUEUE \|\| frame
 if !c.open || c.listen_only|||if !c.open
 b"z\r"|||b"\r"
 length == 2 && line[1] == b'8'|||length >= 2 && line[1] == b'8'
@@ -19,7 +19,7 @@ c.listen_only = line[0] == b'L';|||c.listen_only = line[0] == b'O';
 c.timestamps = length == 2 && line[1] == b'1';|||c.timestamps = length >= 2 && line[1] == b'1';
 b"V0101\r"|||b"V0100\r"
 let mut budget = 4096u32;|||let mut budget = 4095u32;
-if c == b'\n' { continue; }|||if c == b'\n' { c = b'\r'; }
+' { continue; }\n            if c != b'|||' { }\n            if c != b'
 if cl.line_len < LINE_MAX {|||if cl.line_len <= LINE_MAX {
 c.line_len = 0; c.overlong = false; c.open = false; c.listen_only = false; c.timestamps = false;|||c.line_len = 0; c.overlong = false; c.open = false;
 if let Some(h) = n.accept() { n.stop(h); }|||

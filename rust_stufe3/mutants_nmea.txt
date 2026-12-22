@@ -32,7 +32,7 @@ if self.slot_up(io, num, used) { self.stop_slot(io, num, used); } else if|||if f
 self.bt_name = device_name.chars().take(32).collect();|||self.bt_name = device_name.chars().take(33).collect();
 if !self.bt_running && now.wrapping_sub(self.bt_last_start_ms) >= BT_START_RETRY_MS|||if !self.bt_running && now.wrapping_sub(self.bt_last_start_ms) > BT_START_RETRY_MS
 if !self.bt_running { io.bt_end(); }|||
-io.uart_write(1, &buf[..n]);\n            io.uart_write(2, &buf[..n]);|||io.uart_write(1, &buf[..n]);
+io.uart_write(1, &self.net_to_uart[..n]);\n            io.uart_write(2, &self.net_to_uart[..n]);|||io.uart_write(1, &self.net_to_uart[..n]);
 self.bt_ring.len() + len <= BT_TX_RINGBUF_SIZE|||self.bt_ring.len() + len < BT_TX_RINGBUF_SIZE
 let n = self.bt_ring.len().min(BUFFER_SIZE);|||let n = self.bt_ring.len().min(BUFFER_SIZE - 1);
 if self.bt_running && io.bt_has_client() { io.bt_write(&data); }|||if io.bt_has_client() { io.bt_write(&data); }

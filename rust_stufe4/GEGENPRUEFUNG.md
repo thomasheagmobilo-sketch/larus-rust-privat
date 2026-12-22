@@ -1,6 +1,6 @@
 # Gegenpruefung (adversarial) der Rust-Firmware fw4 - 22.12.2026
 
-Pruefer: Claude Opus 5.5 (laut Systemprompt, Modell-ID claude-opus-5-5). Methode: Code von fw4 gegen das C++-Original gelesen,
+Pruefer: KI-Agent. Methode: Code von fw4 gegen das C++-Original gelesen,
 jeden Verdacht zuerst zu widerlegen versucht (Disassembly, Rechnung, Lauf), nur Bestaetigtes geaendert. Keine Hardware; Renode-Laeufe
 nur in GitHub Actions (Runs 51051760718 und 51057277407, zuletzt alle Jobs gruen), lokal nur kurze Uebersetzungen mit nice -n 19 / -j 2.
 

@@ -1,16 +1,5 @@
 #!/bin/bash
-# Differenzlauf Phase 3a: unveraenderte wifi_config.cpp gegen die Rust-Zustandsmaschine.
-cd "$(dirname "$0")"
-export PATH=/opt/homebrew/bin:$HOME/.cargo/bin:$PATH
-FROM=${1:-1}; TO=${2:-50}; OPS=${3:-300}
-mkdir -p out
-[ -x cpp/out/wifi_trace ] || (cd cpp && ./build_wifi.sh)
-nice cargo build --release -j 2 -q 2>&1 | grep -E "^error" -A5
-tot=0; bad=0
-for s in $(seq $FROM $TO); do
-  ./cpp/out/wifi_trace $s $OPS > out/wf_$s.txt
-  r=$(./target/release/wifi_replay out/wf_$s.txt 2>&1); rc=$?
-  tot=$((tot+1)); [ $rc -ne 0 ] && { bad=$((bad+1)); echo "$r" | head -8; }
-  rm -f out/wf_$s.txt
-done
-echo "Seeds: $tot, mit Abweichung: $bad"
+# Differenzlauf: unveraenderte wifi_config.cpp gegen die Rust-Zustandsmaschine.
+# Aufruf: run_wifi_diff.sh VON BIS [OPS]; Ausgang ungleich 0 bei Abweichung, Baufehler oder unvollstaendiger Spur.
+cd "$(dirname "$0")" && . ./diff_lauf.sh
+diff_lauf wifi_trace wifi_replay build_wifi.sh "${1:-1}" "${2:-50}" "${3:-300}"

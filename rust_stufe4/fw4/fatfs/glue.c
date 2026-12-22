@@ -36,6 +36,9 @@ int larus_sd_logtest(unsigned records)
 static FIL logf;
 static int mounted;
 static int mount_once(void) { if (mounted) return 0; FRESULT r = f_mount(&fs, "", 1); if (r) return (int)r; mounted = 1; return 0; }
+/* Karte abmelden (Fehler, Kartenwechsel): der naechste Zugriff liest das Dateisystem neu; gibt auch die Sperren nicht
+   schliessbarer Dateien frei */
+void larus_unmount(void) { f_mount(0, "", 0); mounted = 0; }
 int larus_log_open(const char *name)
 {
   FRESULT r = (FRESULT)mount_once(); if (r) return 100 + r;
@@ -90,10 +93,12 @@ int larus_ini_open(const char *name)
   r = f_open(&inif, name, FA_READ);
   return r ? 200 + r : 0;
 }
+/* Zeichen, -1 = Dateiende, -2 = Lesefehler */
 int larus_ini_getc(void)
 {
   BYTE b; UINT n;
-  if (f_read(&inif, &b, 1, &n) || n != 1) return -1;
+  if (f_read(&inif, &b, 1, &n)) return -2;
+  if (n != 1) return -1;
   return b;
 }
 void larus_ini_close(void) { f_close(&inif); }

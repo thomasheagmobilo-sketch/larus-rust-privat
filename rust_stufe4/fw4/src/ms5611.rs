@@ -167,14 +167,15 @@ impl Ms5611 {
         }
         if self.measure_temperature {
             self.adc_t = tmp;
-            self.start_pressure();
+            // ohne gestartete Wandlung laege beim naechsten Lesen kein neuer Wert vor
+            if !self.start_pressure() && !self.start_pressure() { return false; }
             self.measure_temperature = false;
         } else {
             self.adc_p = tmp;
-            self.start_temperature();
-            self.measure_temperature = true;
             let (p, t) = (self.adc_p, self.adc_t);
             self.calibrate(p, t);
+            if !self.start_temperature() && !self.start_temperature() { return false; }
+            self.measure_temperature = true;
         }
         true
     }

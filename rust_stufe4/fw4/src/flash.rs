@@ -26,6 +26,30 @@ impl InternalFlash {
         wr(FLASH_R, acr & !(3 << 11));
     }
     fn lock(&self) { wr(CR, rd(CR) | (1 << 31)); }
+    /// Zwischenablage fuer Firmware-Updates (Sektoren 7 bis 9, 0x08060000, 384 KB) vor dem Start der Watchdogs leeren, wie
+    /// `erase_flash_staging_area_if_needed`: Kopfsektor zuerst, bereits leere Sektoren bleiben. Ein liegengebliebenes Image koennte
+    /// sonst von einer spaeter aufgespielten C++-Firmware noch einmal installiert werden. Diese Firmware liegt darunter (memory.x: 384 KB).
+    pub fn erase_staging(&mut self) -> Result<u32, FlashError> {
+        let mut erased = 0;
+        for sector in 7..=9u32 {
+            let base = 0x0800_0000 + 0x2_0000 * (sector - 4);
+            if (0..0x2_0000 / 4).all(|i| rd(base + 4 * i) == 0xffff_ffff) { continue; }
+            self.erase_sector(sector)?;
+            erased += 1;
+        }
+        Ok(erased)
+    }
+    fn erase_sector(&mut self, sector: u32) -> Result<(), FlashError> {
+        self.unlock();
+        self.clear_errors();
+        wr(CR, (2 << 8) | (1 << 1) | (sector << 3));    // SER, SNB
+        wr(CR, rd(CR) | (1 << 16));                      // STRT
+        let r = self.wait();
+        wr(CR, rd(CR) & !((1 << 1) | (0xF << 3)));
+        self.flush_caches();
+        self.lock();
+        r
+    }
     fn wait(&self) -> Result<(), FlashError> {
         let mut n = 0u32;
         while rd(SR) & BSY != 0 { n += 1; if n & 0xFFFF == 0 { crate::hw::wdt_feed(); } if n > 50_000_000 { return Err(FlashError); } }
@@ -48,28 +72,28 @@ impl Flash for InternalFlash {
         r
     }
     fn erase_page(&mut self, page: usize) -> Result<(), FlashError> {
-        self.unlock();
-        self.clear_errors();
-        let sector = if page == 0 { 10 } else { 11 };
-        wr(CR, (2 << 8) | (1 << 1) | (sector << 3));    // SER, SNB
-        wr(CR, rd(CR) | (1 << 16));                      // STRT
-        let r = self.wait();
-        wr(CR, rd(CR) & !((1 << 1) | (0xF << 3)));
-        self.flush_caches();
-        self.lock();
-        r
+        self.erase_sector(if page == 0 { 10 } else { 11 })
     }
 }
 
 /// Selbsttest (Feature flashtest): Wiederanlauf, Schreiben, Lesen, Seitenwechsel, erneuter Wiederanlauf
 pub fn selftest() {
-    use larus_eeprom::{recover_and_initialize_flash, EepromFs, NoLegacy, LOWEST_UNUSED_EEPROM_ID as N};
+    use larus_eeprom::{recover_and_initialize_flash, EepromFs, RefuseLegacy, LOWEST_UNUSED_EEPROM_ID as N};
     use crate::hw::{puts, put_u32};
     let mut f = InternalFlash;
     let mut fs = EepromFs::<N>::new(0, 0);
-    let mut leg = NoLegacy(0);
+    let mut leg = RefuseLegacy;
     let mut fail = 0u32;
     let mut chk = |ok: bool, name: &str| { if !ok { fail += 1; puts("FEHLER: "); puts(name); puts("\r\n"); } };
+    // Zwischenablage: im Simulator mit Nullen vorbelegt, danach leer; ein zweiter Durchlauf loescht nichts mehr
+    chk(f.erase_staging() == Ok(3), "Zwischenablage geloescht");
+    chk(f.erase_staging() == Ok(0) && rd(0x0806_0000) == 0xffff_ffff && rd(0x080B_FFFC) == 0xffff_ffff, "Zwischenablage leer");
+    // EEPROM im Format der ersten Firmware: nichts loeschen (Statuswort 0 und ein Satz)
+    chk(f.erase_page(0).is_ok() && f.erase_page(1).is_ok(), "leeren");
+    chk(f.program(0, 0xffff_0000).is_ok() && f.program(1, 0x1234_0001).is_ok(), "altes Format anlegen");
+    chk(recover_and_initialize_flash(&mut fs, &mut f, &mut leg) == Err(larus_eeprom::RecoverError::LegacyData), "altes Format erkannt");
+    chk(f.read(1) == 0x1234_0001, "altes Format unveraendert");
+    chk(f.erase_page(0).is_ok(), "leeren 2");
     chk(recover_and_initialize_flash(&mut fs, &mut f, &mut leg).is_ok(), "start");
     chk(fs.store_u8(&mut f, 3, 7).is_ok(), "store_u8");
     chk(fs.store_slice(&mut f, 10, &[0x11111111, 0x22222222, 0x33333333]).is_ok(), "store_slice");

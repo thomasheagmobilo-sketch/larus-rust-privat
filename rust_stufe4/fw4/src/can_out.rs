@@ -62,7 +62,10 @@ pub fn recv(base: u32) -> Option<(u16, u8, [u8; 8])> {
     let id = (rd(r) >> 21) as u16; let dlc = (rd(r + 4) & 15) as u8;
     let (lo, hi) = (rd(r + 8), rd(r + 0xC));
     let mut d = [0u8; 8]; d[..4].copy_from_slice(&lo.to_le_bytes()); d[4..].copy_from_slice(&hi.to_le_bytes());
-    modify(base + 0xC, 0, 1 << 5);                         // RFOM0
+    // RFOM0 allein schreiben: FULL0/FOVR0 im selben Register werden durch Schreiben von 1 geloescht (Read-Modify-Write verloere
+    // einen Ueberlauf). Die Hardware nimmt RFOM0 zurueck, wenn der Postkasten frei ist; vorher zeigt das FIFO noch den alten Rahmen.
+    wr(base + 0xC, 1 << 5);
+    wait(|| rd(base + 0xC) & (1 << 5) == 0);
     Some((id, dlc, d))
 }
 
@@ -154,12 +157,13 @@ pub fn start() -> bool {
     if !init(CAN1, 0, false) { LOCKED_SINCE.store(millis(), Ordering::Relaxed); return false; }
     cortex_m::interrupt::free(|_| unsafe { TX.tail = TX.head; });
     wr(CAN1 + 4, 1 << 2);                                  // MSR.ERRI loeschen
+    // erst freigeben, dann die Interrupts: ein sofortiger Busfehler setzt LOCKED im Interrupt, und das darf hier nicht ueberschrieben werden
+    LOCKED.store(false, Ordering::SeqCst);
     wr(IER, ERROR_IRQS);
     unsafe {
         cortex_m::peripheral::NVIC::unmask(Interrupt::CAN1_TX);
         cortex_m::peripheral::NVIC::unmask(Interrupt::CAN1_SCE);
     }
-    LOCKED.store(false, Ordering::Relaxed);
     true
 }
 /// je Zyklus: 10 s nach einem Busfehler neu anlaufen

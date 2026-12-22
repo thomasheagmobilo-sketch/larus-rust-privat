@@ -5,7 +5,8 @@ export PATH=/opt/homebrew/bin:$HOME/.cargo/bin:$PATH
 SRC=crates/larus_web/src/lib.rs
 cp $SRC /tmp/web.rs.orig
 SEEDS=${1:-40}
-n=0; killed=0
+n=0; killed=0; kaputt=0
+./run_web_diff.sh 1 $SEEDS 120 > /dev/null 2>&1 || { echo "FEHLER: Differenzlauf ohne Mutation nicht sauber"; exit 2; }
 while IFS= read -r line; do
   [ -z "$line" ] && continue
   old="${line%%|||*}"; new="${line##*|||}"
@@ -18,9 +19,9 @@ assert s.count(old) >= 1, "Muster nicht gefunden: " + old
 s = s.replace(old, new, 1)
 open("crates/larus_web/src/lib.rs", "w").write(s)
 PY
-  [ $? -ne 0 ] && { cp /tmp/web.rs.orig $SRC; echo "MUSTER FEHLT: $old"; continue; }
+  [ $? -ne 0 ] && { cp /tmp/web.rs.orig $SRC; echo "MUSTER FEHLT: $old"; kaputt=$((kaputt+1)); continue; }
   n=$((n+1))
-  nice cargo build --release -j 2 -q 2>/dev/null || { echo "M$n: Baufehler: $old"; cp /tmp/web.rs.orig $SRC; continue; }
+  nice cargo build --release -j 2 -q 2>/dev/null || { echo "M$n: Baufehler: $old"; kaputt=$((kaputt+1)); cp /tmp/web.rs.orig $SRC; continue; }
   res=$(./run_web_diff.sh 1 $SEEDS 120 2>&1 | tail -1)
   if echo "$res" | grep -q "mit Abweichung: 0"; then echo "M$n UEBERLEBT: $old -> $new"; else killed=$((killed+1)); echo "M$n erkannt: $old -> $new"; fi
   cp /tmp/web.rs.orig $SRC
@@ -34,7 +35,7 @@ resyncs < DOWNLOAD_MAX_RESYNCS|||resyncs <= DOWNLOAD_MAX_RESYNCS
 if valid == 0 { failed = true; break; }|||if false { failed = true; break; }
         if c >= 0x20 {|||        if c > 0x20 {
 flag(if ok { status.logging_active() } else { true })|||flag(if ok { status.logging_active() } else { false })
-ends(".home") \|\||||ends(".hom") \|\||
+ends(".home") \|\| ends|||ends(".hom") \|\| ends
 acc > 255 { return false; }|||acc > 256 { return false; }
 None => true,|||None => false,
 self.up.fail_reason = nack::INTERNAL_ERROR;|||self.up.fail_reason = 0;
@@ -59,4 +60,6 @@ if !self.plat.update_begin() {|||if self.plat.update_begin() {
 j += &format!(",\"lostBlocks\":{}", mic.status() >> 16);|||j += &format!(",\"lostBlocks\":{}", mic.status() & 0xFFFF);
 out.send_header("Connection", b"close");\n        out.send(200, "text/plain", b"ok");\n        self.link.hal.delay_ms(500);\n        self.plat.save_wifi_and_restart|||out.send(200, "text/plain", b"ok");\n        self.link.hal.delay_ms(500);\n        self.plat.save_wifi_and_restart
 MUTS
-echo "Mutanten: $n, erkannt: $killed"
+nice cargo build --release -j 2 -q
+echo "Mutanten: $n, erkannt: $killed, nicht gebaut oder Muster fehlt: $kaputt"
+[ $n -gt 0 ] && [ $kaputt -eq 0 ]

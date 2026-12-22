@@ -1,5 +1,5 @@
 #!/bin/bash
-# Renode-Laeufe fuer fw4. Aufruf aus rust_stufe4: SIM=<larus-sim-privat> RENODE=<renode> ci/renode.sh can|nmea|cfg|log|gesamt|crash|haenger|stoerung|zyklus
+# Renode-Laeufe fuer fw4. Aufruf aus rust_stufe4: SIM=<larus-sim-privat> RENODE=<renode> ci/renode.sh can|nmea|cfg|flash|log|gesamt|crash|haenger|stoerung|zyklus
 # Plattform-Modelle (Sensoren, SD, GNSS) kommen aus larus-sim-privat (vorher dort ci/pfade.sh).
 # Laeuft in einer frischen Arbeitskopie (CI): out/ ist leer.
 set -u
@@ -32,6 +32,12 @@ EOR
 }
 sdcard() { bash $SIM/sd/make_image.sh $1 >/dev/null; }   # frisches FAT-Image mit logger/
 sdcmds() { printf 'include @%s/sd/stm32f4_sdio.cs\nmachine LoadPlatformDescription @%s/sd/sdio.repl\nsdio SetImage "%s"\nsdio InsertCard' $SIM $SIM $1; }
+# jede Log-Datei Satz fuer Satz: Saetze vorhanden, keiner fehlerhaft, bis zum letzten Wort gelesen; mindestens $2 Dateien
+lrsx_pruefen() {
+  for f in $OUT/logger_$1/*; do echo "$f"; target/release/lrsx_check $f; done | tee $OUT/$1.lrsx.txt
+  awk -v soll=$2 '/^Saetze/{n++; if ($2 == 0 || $4 != 0 || $7 == 0 || $7 != $9) bad++} END{exit (n >= soll && bad == 0) ? 0 : 1}' $OUT/$1.lrsx.txt
+  chk "jede Log-Datei hat Saetze, alle mit Original-CRC gueltig, vollstaendig gelesen ($(grep -c '^Saetze' $OUT/$1.lrsx.txt) Dateien)" $?
+}
 CANHUB='emulation CreateCANHub "canHub"
 connector Connect sysbus.can1 canHub
 connector Connect sysbus.can2 canHub'
@@ -53,11 +59,15 @@ cfg)
   IMG=$OUT/sdcfg.img; sdcard $IMG; mdel -i $IMG ::larus_sensor_config.ini
   ELF=$OUT/cfgtest.elf; EXTRA="$(sdcmds $IMG)"; run cfg 10
   cat $OUT/cfg.txt; grep -q "CFGTEST OK" $OUT/cfg.txt; chk "Konfig: EEPROM + ini von SD" $? ;;
+flash)
+  ELF=$OUT/flashtest.elf; run flash ${FLASHZEIT:-60}
+  cat $OUT/flash.txt; grep -q "FLASHTEST OK" $OUT/flash.txt; chk "Flash: Zwischenablage, altes Format, Schreiben, Seitenwechsel, Neustart" $? ;;
 log)
   S=$R4/../ref/sw_stm32; B=$R4/ref/build; mkdir -p $B
   g++ -std=gnu++14 -O1 -w -I$S/lib/tests/stubs -I$S/lib/Persistent_Data -I$S/lib/Generic_Algorithms -I$S/lib/NAV_Algorithms ref/log_ref.cpp $S/lib/Persistent_Data/flexible_log_file.cpp $S/lib/Persistent_Data/CRC16_table.cpp -o $B/log_ref
   g++ -std=gnu++14 -O1 -w -I$S/lib/tests/stubs -I$S/lib/Output_Formatter ref/crash_ref.cpp $S/lib/Output_Formatter/ascii_support.cpp -o $B/crash_ref
-  $B/log_ref $B/log_cpp.lrsx; $B/crash_ref $B/crash_cpp.txt
+  V=fw4-$(sed -n 's/^version = "\(.*\)"/\1/p' fw4/Cargo.toml | head -1)
+  $B/log_ref $B/log_cpp.lrsx $V && $B/crash_ref $B/crash_cpp.txt $V; chk "C++-Referenzdateien erzeugt ($V)" $?
   IMG=$OUT/sdlog.img; sdcard $IMG
   ELF=$OUT/logtest.elf; EXTRA="$(sdcmds $IMG)"; run log 10
   grep LOGTEST $OUT/log.txt
@@ -76,12 +86,12 @@ gesamt|crash|haenger|stoerung)
     E=$OUT/gesamt.elf; ELF=$E; C=$(sym coordinates); ST=$(sym system_state); CY=$(sym CYCLES)
     # 5 s: ein Stoerbyte vor dem GNSS-Rahmen; MS5611 fehlt beim Start und kommt bei 12 s; 14-16 s Pitot-Fehler;
     # 20-24 s IMU-Ausfall; 30-33 s kein Fix (im Startlauf, also mit Geschwindigkeit)
-    export EREIGNISSE="5:sysbus.usart3 WriteChar 0x55;$(rd 11 ZYKLEN_OHNE_MS $CY)$(rd 11 STATUS_OHNE_MS $ST)12:sensoren Ms5611Present true;$(rd 14 STATUS_MIT_MS $ST)14:sensoren PitotValid false;$(rd 14.2 STATUS_PITOT_200MS $ST)$(rd 15.8 STATUS_PITOT_AUS $ST)16:sensoren PitotValid true;$(rd 17 STATUS_PITOT_AN $ST)20:sensoren MtiPresent false;24:sensoren MtiPresent true;$(rd 29.5 STATUS_SPAET $ST)$(rd 29.8 VN_FIX $((C+20)))$(rd 29.8 VE_FIX $((C+24)))30:fixoff;$(rd 32 VN_KEIN_FIX $((C+20)))$(rd 32 VE_KEIN_FIX $((C+24)))$(rd 32 HOEHE_KEIN_FIX $((C+16)))33:fixon"
+    export EREIGNISSE="5:sysbus.usart3 WriteChar 0x55;$(rd 11 ZYKLEN_OHNE_MS $CY)$(rd 11 STATUS_OHNE_MS $ST)12:sensoren Ms5611Present true;$(rd 14 STATUS_MIT_MS $ST)14:sensoren PitotValid false;$(rd 14.2 STATUS_PITOT_200MS $ST)$(rd 15.8 STATUS_PITOT_AUS $ST)16:sensoren PitotValid true;$(rd 17 STATUS_PITOT_AN $ST)20:sensoren MtiPresent false;24:sensoren MtiPresent true;$(rd 29.5 STATUS_SPAET $ST)$(rd 29.8 VN_FIX $((C+20)))$(rd 29.8 VE_FIX $((C+24)))30:fixoff;$(rd 32 VN_KEIN_FIX $((C+20)))$(rd 32 VE_KEIN_FIX $((C+24)))$(rd 32 HOEHE_KEIN_FIX $((C+16)))33:fixon;40:sdio RemoveCard;43:sdio InsertCard"
   fi
   [ $1 = gesamt ] && { printf 'VORHER-LOG, darf nicht ueberschrieben werden\n' > $OUT/vorher.lrsx; mcopy -o -i $IMG $OUT/vorher.lrsx ::logger/$VORHER; }
   ELF=$OUT/gesamt.elf; [ $1 = crash ] && ELF=$OUT/crashinject.elf; [ $1 = haenger ] && ELF=$OUT/hanginject.elf
   export NM_FILE=$OUT/$1.nm; arm-none-eabi-nm $ELF > $NM_FILE
-  SYMS="CYCLES RESTARTS STACK_USED_MAX STACK_FREE_MIN SDLOG_BYTES SDLOG_ERRORS SDLOG_MAX_MS CAN_SENT CAN_DROPPED CAN_QUEUE_PEAK CAN_BUS_ERRORS NMEA_BUSY COMPASS_CALCULATIONS CFG_WRITES ARENA_PEAK LAST_CRASH_KIND GNSS_ERRORS"
+  SYMS="CYCLES RESTARTS STACK_USED_MAX STACK_FREE_MIN SDLOG_BYTES SDLOG_ERRORS SDLOG_MAX_MS CAN_SENT CAN_DROPPED CAN_QUEUE_PEAK CAN_BUS_ERRORS NMEA_BUSY COMPASS_CALCULATIONS CFG_WRITES CFG_WRITE_ERRORS ARENA_PEAK LAST_CRASH_KIND GNSS_ERRORS GNSS_TIMEOUTS SDLOG_FILES SD_RETRIES"
   POST=$(for s in $SYMS; do a=$(sym $s); [ -n "$a" ] && printf 'echo "SYM %s"\nsysbus ReadDoubleWord %s\n' $s $a; done)
   EXTRA="$CANHUB
 $(sdcmds $IMG)
@@ -122,11 +132,21 @@ machine LoadPlatformDescription @$SIM/gnss/gnss_ergaenzung.repl"
     g=$(val GNSS_ERRORS $W); [ "${g:-99}" -le 2 ]; chk "GNSS richtet sich nach einem Stoerbyte wieder aus (${g:-?} Fehler)" $?
     [ $(( $(val VN_FIX $W) | $(val VE_FIX $W) )) -ne 0 ]; chk "mit Fix Geschwindigkeit ungleich 0" $?
     [ $(( ($(val VN_KEIN_FIX $W) | $(val VE_KEIN_FIX $W) | $(val HOEHE_KEIN_FIX $W)) & 0x7fffffff )) -eq 0 ]; chk "ohne Fix Geschwindigkeit und Hoehe 0 (report_dead_GNSS)" $?
+    # Karte bei 40 s gezogen, bei 43 s wieder da: Log geht in einer neuen Datei weiter, beide Dateien sind lesbar
+    n=$(val SDLOG_FILES $W); [ "${n:-0}" -ge 2 ]; chk "nach Kartenausfall neue Log-Datei (${n:-0} Dateien)" $?
+    n=$(val SDLOG_BYTES $W); [ "${n:-0}" -gt 20000 ]; chk "neue Datei waechst (${n:-0} Byte)" $?
+    rm -rf $OUT/logger_$1; mkdir -p $OUT/logger_$1; mcopy -o -i $IMG '::logger/*' $OUT/logger_$1/
+    lrsx_pruefen $1 2
     exit $FAIL
   fi
   [ $1 = gesamt ] && { [ "$starts" = 1 ]; chk "kein Watchdog-Reset im Normalbetrieb ($starts Start)" $?; }
   [ $1 = crash ] || { grep -q "ini angewendet" $OUT/$1.txt; chk "ini von SD angewendet" $?; }
-  c=$(val CYCLES $W); [ "${c:-0}" -gt 3000 ]; chk "Zyklen laufen (${c:-0})" $?
+  # 63 s Laufzeit: ohne Neustart gut 6200 Zyklen, mit einem Absturz nach 600 Zyklen entsprechend weniger
+  min=6100; [ $1 = crash ] && min=5000
+  c=$(val CYCLES $W); [ "${c:-0}" -ge $min ]; chk "Zyklen laufen (${c:-0}, mindestens $min)" $?
+  grep -q '^GNSS_VERGLEICH OK' $OUT/$1.log; chk "GNSS-Werte im Speicher == eingespeiste Flugdaten" $?
+  r=$(val RESTARTS $W); [ "${r:-0}" = 1 ]; chk "kein IMU-Ausfall (${r:-?} Anlauf)" $?
+  for z in CAN_BUS_ERRORS GNSS_ERRORS GNSS_TIMEOUTS CFG_WRITE_ERRORS SD_RETRIES; do k=$(val $z $W); [ "${k:-1}" = 0 ]; chk "$z = ${k:-?}" $?; done
   s=$(val SDLOG_BYTES $W); [ "${s:-0}" -gt 100000 ]; chk "Log waechst (${s:-0} Byte)" $?
   e=$(val SDLOG_ERRORS $W); [ "${e:-1}" = 0 ]; chk "keine Schreibfehler" $?
   k=$(val CAN_SENT $W); [ "${k:-0}" -gt 1000 ]; chk "CAN-Rahmen gesendet (${k:-0})" $?
@@ -142,20 +162,19 @@ machine LoadPlatformDescription @$SIM/gnss/gnss_ergaenzung.repl"
     test -s $OUT/logger_$1/${VORHER%.lrsx}_01.lrsx; chk "neues Log als ${VORHER%.lrsx}_01.lrsx" $?
     rm -f $OUT/logger_$1/$VORHER
   fi
-  for f in $OUT/logger_$1/*; do echo "$f"; target/release/lrsx_check $f; done | tee $OUT/$1.lrsx.txt
-  # JEDE Datei braucht Saetze und 0 fehlerhafte (vorher genuegte eine Zeile "fehlerhaft 0", auch von einer leeren Datei)
-  awk '/^Saetze/{n++; if ($2 == 0 || $4 != 0) bad++} END{exit (n > 0 && bad == 0) ? 0 : 1}' $OUT/$1.lrsx.txt
-  chk "jede Log-Datei hat Saetze, alle mit Original-CRC gueltig ($(grep -c '^Saetze' $OUT/$1.lrsx.txt) Dateien)" $?
+  lrsx_pruefen $1 1
   if [ $1 = crash ]; then mdir -i $IMG :: | grep -q -i CRASHD; chk "CRASHDUMP nach Neustart auf der Karte" $?; fi ;;
 zyklus)
   # C++-Firmware (mit Haken) auf synthetischen Daten aufzeichnen, in fw4 wiedergeben, Ausgaben je Zyklus vergleichen
-  SEK=${SEK:-150}
+  # synthetischer Flug: Schlepp bis 198 s, Freiflug ab 203 s, Kreisen ab 299 s, Landung 992 s. 600 s decken Schlepp, Geradeausflug,
+  # gut 200 s Kreisen (Windschaetzung, Kompasseichung) und Abgleiten ab; die Landung braucht SEK=1010 (Handstart des Workflows)
+  SEK=${SEK:-600}
   cp sim/cpp_replay/cppR.elf $SIM/firmware/larus.elf; cp sim/cpp_replay/replay.py $SIM/
   cd $SIM
   sed -i 's/auswertung.installieren(monitor)/auswertung.installieren(monitor); import replay; replay.installieren(monitor)/; s/auswertung.bericht(monitor)/auswertung.bericht(monitor); import replay; replay.bericht()/' gesamt.resc
   sed -i "s|^RENODE=.*|RENODE=$RENODE|" lauf.sh
   bash sd/make_image.sh sd/sdkarte.img >/dev/null; bash ci/ereignis_symbole.sh >/dev/null; arm-none-eabi-nm firmware/larus.elf > symbole.nm   # ohne -C: replay.py braucht die Namen ohne Leerzeichen
-  REPLAY_MODE=rec REPLAY_FILE=$OUT/cpp.rec LARUS_ELF=$SIM/firmware/larus.elf timeout 1500 bash lauf.sh cpprec $SEK "" fluege_sensor/synthetisch_sensoren.csv
+  REPLAY_MODE=rec REPLAY_FILE=$OUT/cpp.rec LARUS_ELF=$SIM/firmware/larus.elf timeout 2400 bash lauf.sh cpprec $SEK "" fluege_sensor/synthetisch_sensoren.csv
   cp laeufe/cpprec.log $OUT/; ls -l $OUT/cpp.rec
   cd $R4
   ELF=$OUT/replay.elf; export NM_FILE=$OUT/replay.nm; arm-none-eabi-nm $ELF > $NM_FILE
@@ -165,10 +184,11 @@ zyklus)
 $(for s in CYCLES STACK_USED_MAX; do printf 'echo "SYM %s"\nsysbus ReadDoubleWord %s\n' $s $(sym $s); done)"
   LIMIT=2400; run rsplay $((SEK+3))
   grep -E -A1 "^SYM|REPLAY" $OUT/rsplay.log
-  python3 sim/svcmp.py $OUT/cpp.rec $OUT/cpp.rec.rs.play | tee $OUT/zyklus.txt
+  streng="--mindestens $((SEK * 100 - 100))"; [ $SEK -ge 400 ] && streng="$streng --kreisflug"
+  python3 sim/svcmp.py $OUT/cpp.rec $OUT/cpp.rec.rs.play $streng > $OUT/zyklus.txt; e=$?; cat $OUT/zyklus.txt
   z=$(grep -o 'Ausgabe: [0-9]* von [0-9]*' $OUT/zyklus.txt)
   d=$(echo "$z" | awk '{print $2}'); t=$(echo "$z" | awk '{print $4}')
-  [ "${t:-0}" -gt 100 ] && [ "${d:-999999}" -le 1 ]; chk "Zyklus-Vergleich: ${d:-?} abweichende von ${t:-0}" $? ;;
+  chk "Zyklus-Vergleich: ${d:-?} abweichende von ${t:-0}, $(tail -1 $OUT/zyklus.txt)" $e ;;
 *) echo "unbekannt: $1"; exit 2 ;;
 esac
 exit $FAIL

@@ -6,7 +6,7 @@
 //! Zwischenablage `0x08060000` (3 Sektoren, 384 KB): `[0x0000..0x1000)` Kopf (44 Byte + Nullen), ab `0x1000` Kopierroutine,
 //! direkt dahinter die neue Anwendung. CRC (STM32-Hardware-CRC, Polynom 0x04C11DB7, Start 0xFFFFFFFF, wortweise,
 //! Wort = 4 Byte little endian) ueber Byte 12 bis zum Ende der Anwendung, abgelegt in Byte 8..12.
-#![no_std]
+#![cfg_attr(not(test), no_std)]
 
 pub const MAGIC: u64 = 0x1c80_73ab_2085_3579;
 pub const STAGING_ADDR: u32 = 0x0806_0000;
@@ -217,3 +217,6 @@ pub fn copy_image<F: CopyFlash>(f: &mut F) -> CopyResult {
     }
     CopyResult::Done
 }
+
+#[cfg(test)]
+mod tests;

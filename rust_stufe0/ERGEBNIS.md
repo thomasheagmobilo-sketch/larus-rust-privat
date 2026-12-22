@@ -287,7 +287,7 @@ Abdeckung: 158 mit "in der Luft", 62 mit Kreisflug, 14 mit Landung, 239 mit Wind
 Ergebnis: **Host 0 Abweichungen; Geraet (O0) 1 Abweichung = `powf` (Abschnitt 12), sonst 0.**
 
 ### 13.2 Flugwiedergabe mit echten Larus-Daten (Aufgabe 4)
-Quelle (nur gelesen): `/Volumes/Mac-Extern/Downloads_2026-11-17/260613_072257/logger/*.lrsx.f124` (Wellenflug 13.06.2026, gleiche Daten wie in der Memory "Larus-Logs"). Eine echte `.f37` liegt nicht auf dem Mac. Die `.f124`-Dateien enthalten Rohsensoren (acc, gyro, mag, ext. mag, Pitot, statischer Druck), GNSS (Geschwindigkeit, Hoehe, Zeit, D-GNSS-Kurs, Fix-Typ) UND die Ausgabe der echten Firmware (IAS, TAS, Vario, Wind, Lage, ...) mit 100 Hz.
+Quelle (nur gelesen): `<ARCHIV>` (Wellenflug 13.06.2026, gleiche Daten wie in der Memory "Larus-Logs"). Eine echte `.f37` liegt nicht auf dem Mac. Die `.f124`-Dateien enthalten Rohsensoren (acc, gyro, mag, ext. mag, Pitot, statischer Druck), GNSS (Geschwindigkeit, Hoehe, Zeit, D-GNSS-Kurs, Fix-Typ) UND die Ausgabe der echten Firmware (IAS, TAS, Vario, Wind, Lage, ...) mit 100 Hz.
 `replay/extract.py` zieht die Spalten in eine Doppelfloat-Tabelle (`replay/*.f64`, nicht im Git); `algo/harness/src/bin/replay.rs` speist Rust-Navigator und (`replay_ref.cpp`) die Original-`navigator.cpp` mit denselben Saetzen (Druck, Pitot, neuer GNSS-Satz bei Zeitaenderung, 100-Hz-Update, alle 10 Saetze 10-Hz-Update + Ausgabe).
 sw_tools `sensor_data_analyzer`/`flight_player` wurden nicht gebaut (Linux-Binaer bzw. Qt/Python-Programm); der eigene Treiber ersetzt sie fuer den Navigator-Pfad.
 Drei Mitschnitte: 080609 (569.419 Saetze = **94,9 min**), 062618 (272.056 = 45,3 min), 094159 (116.935 = 19,5 min); zusammen 958.410 Saetze = 2,66 h, 95.839 Ausgaben x 40 Werte.

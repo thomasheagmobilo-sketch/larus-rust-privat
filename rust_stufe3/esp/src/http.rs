@@ -3,6 +3,8 @@ use std::sync::{Arc, Mutex};
 use esp_idf_svc::http::server::{Configuration, EspHttpConnection, EspHttpServer, Request};
 use esp_idf_svc::http::Method as HM;
 use esp_idf_svc::io::{Read, Write};
+use esp_idf_svc::handle::RawHandle;
+use esp_idf_svc::sys::{httpd_handle_t, httpd_req_t, httpd_req_to_sockfd, httpd_send, httpd_sess_trigger_close, lwip_shutdown};
 use larus_web::multipart::{boundary_of, Event, Multipart};
 use larus_web::{Method, Out, Request as Req, Route};
 use crate::App;
@@ -28,12 +30,46 @@ fn parse_args(q: &[u8], args: &mut Vec<(Vec<u8>, Vec<u8>)>) {
     }
 }
 
+const SHUT_WR: i32 = 1;
+const SHUT_RDWR: i32 = 2;
+
+/// Socket der Anfrage; gilt, solange der Behandler laeuft.
+#[derive(Clone, Copy)]
+struct Sock { req: *mut httpd_req_t }
+impl Sock {
+    fn of(req: &mut Request<&mut EspHttpConnection>) -> Sock { Sock { req: RawHandle::handle(&**req.connection()) } }
+    /// Unveraendert auf den Socket schreiben (ohne chunked-Rahmen)
+    fn write(&self, mut d: &[u8]) -> bool {
+        while !d.is_empty() {
+            let n = unsafe { httpd_send(self.req, d.as_ptr() as *const _, d.len()) };
+            if n <= 0 { return false; }
+            d = &d[(n as usize).min(d.len())..];
+        }
+        true
+    }
+    /// Verbindung beenden. esp-idf-svc haengt nach JEDEM Behandler, auch nach `Err`, das chunked-Ende an und liesse eine
+    /// abgebrochene Antwort damit vollstaendig aussehen; nach `shutdown` kommt davon nichts mehr beim Browser an.
+    fn close(&self, how: i32) {
+        unsafe {
+            let fd = httpd_req_to_sockfd(self.req);
+            if fd < 0 { return; }
+            lwip_shutdown(fd, how);
+            let server: httpd_handle_t = (*self.req).handle;
+            httpd_sess_trigger_close(server, fd);
+        }
+    }
+}
+
 pub struct HttpOut<'r, 'a> {
     req: Option<Request<&'r mut EspHttpConnection<'a>>>,
     resp: Option<esp_idf_svc::http::server::Response<&'r mut EspHttpConnection<'a>>>,
     hdrs: Vec<(String, String)>,
     clen: Option<u64>,
     chunk: bool,
+    /// Laenge vorab bekannt (`set_content_length`, Datei-Download): Kopf mit Content-Length selbst schreiben, denn
+    /// esp-idf-svc verwirft Content-Length. Nur so erkennt der Browser einen abgebrochenen Download.
+    raw: bool,
+    sock: Sock,
     pub failed: bool,
 }
 impl<'r, 'a> HttpOut<'r, 'a> {
@@ -42,6 +78,15 @@ impl<'r, 'a> HttpOut<'r, 'a> {
         let mut h: Vec<(String, String)> = vec![("Content-Type".into(), ctype.into())];
         if let (false, Some(n)) = (self.chunk, self.clen) { h.push(("Content-Length".into(), n.to_string())); }
         h.extend(self.hdrs.drain(..));
+        if self.raw {
+            // fuer esp-idf-svc gilt die Antwort damit als begonnen (keine eigene Fehlerseite); gesendet wird hier noch nichts
+            if req.into_response(code, None, &[]).is_err() { self.failed = true; return; }
+            let mut t = format!("HTTP/1.1 {} {}\r\n", code, if code == 200 { "OK" } else { "Error" });
+            for (k, v) in &h { t += &format!("{}: {}\r\n", k, v); }
+            t += "Connection: close\r\n\r\n";
+            if !self.sock.write(t.as_bytes()) { self.failed = true; }
+            return;
+        }
         let refs: Vec<(&str, &str)> = h.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
         match req.into_response(code, None, &refs) { Ok(r) => self.resp = Some(r), Err(_) => self.failed = true }
     }
@@ -53,11 +98,16 @@ impl<'r, 'a> Out for HttpOut<'r, 'a> {
         if !body.is_empty() { self.send_content(body); }
     }
     fn send_header(&mut self, k: &str, v: &[u8]) { self.hdrs.push((k.into(), String::from_utf8_lossy(v).into_owned())); }
-    fn set_content_length(&mut self, n: Option<u64>) { self.clen = n; self.chunk = n.is_none(); }
+    fn set_content_length(&mut self, n: Option<u64>) { self.clen = n; self.chunk = n.is_none(); self.raw = n.is_some(); }
     fn send_content(&mut self, body: &[u8]) {
         if let Some(r) = self.resp.as_mut() { if !body.is_empty() && r.write_all(body).is_err() { self.failed = true; } }
     }
     fn client_write(&mut self, d: &[u8]) -> usize {
+        if self.raw {
+            if !self.failed && self.sock.write(d) { return d.len(); }
+            self.failed = true;
+            return 0;
+        }
         match self.resp.as_mut() { Some(r) => match r.write_all(d) { Ok(_) => d.len(), Err(_) => { self.failed = true; 0 } }, None => 0 }
     }
     fn client_connected(&mut self) -> bool { !self.failed }
@@ -87,7 +137,14 @@ fn handle_one(app: &Arc<Mutex<App>>, mut req: Request<&mut EspHttpConnection>, h
         let mut got = 0usize;
         let mut started = false;
         loop {
-            let n = match req.read(&mut buf) { Ok(n) => n, Err(_) => { app.lock().unwrap().web.upload_abort(route); return Ok(()); } };
+            let n = match req.read(&mut buf) {
+                Ok(n) => n,
+                // Zeitueberschreitung oder Abbruch mitten im Upload: ein `Ok(())` ohne Antwort schickte "200" mit leerem Inhalt
+                Err(_) => {
+                    app.lock().unwrap().web.upload_abort(route);
+                    return refuse(req, 408, "Request Timeout", b"upload aborted");
+                }
+            };
             if n == 0 { break; }
             got += n;
             {
@@ -106,18 +163,35 @@ fn handle_one(app: &Arc<Mutex<App>>, mut req: Request<&mut EspHttpConnection>, h
         // und beim ESP32-Update ein Neustart). Der Arduino-WebServer ruft hier UPLOAD_FILE_ABORTED auf.
         if !mp.finished() {
             app.lock().unwrap().web.upload_abort(route);
-            req.into_response(400, None, &[("Content-Type", "text/plain")])?.write_all(b"upload aborted")?;
-            return Ok(());
+            return refuse(req, 400, "Bad Request", b"upload aborted");
         }
     } else if !route.has_upload() && len > 0 && len <= 4096 && ctype.starts_with("application/x-www-form-urlencoded") {
         let mut body = vec![0u8; len]; let mut off = 0;
-        while off < len { let n = req.read(&mut body[off..])?; if n == 0 { break; } off += n; }
-        parse_args(&body[..off], &mut r.args);
+        while off < len { match req.read(&mut body[off..]) { Ok(0) | Err(_) => break, Ok(n) => off += n } }
+        // halbe Formulardaten nie auswerten (z. B. abgeschnittener Dateiname beim Loeschen)
+        if off < len { return refuse(req, 408, "Request Timeout", b"request body incomplete"); }
+        parse_args(&body, &mut r.args);
     }
-    let mut out = HttpOut { req: Some(req), resp: None, hdrs: Vec::new(), clen: None, chunk: false, failed: false };
+    let sock = Sock::of(&mut req);
+    let mut out = HttpOut { req: Some(req), resp: None, hdrs: Vec::new(), clen: None, chunk: false, raw: false, sock, failed: false };
     app.lock().unwrap().web.handle(route, &r, &mut out);
     log::info!("HTTP-Stack-Reserve (Bytes): {}", unsafe { esp_idf_svc::sys::uxTaskGetStackHighWaterMark(core::ptr::null_mut()) });
-    if out.failed { anyhow::bail!("Verbindung abgebrochen"); }
+    if out.failed { sock.close(SHUT_RDWR); anyhow::bail!("Verbindung abgebrochen"); }
+    // Content-Length ist erfuellt; Schreibseite schliessen, damit das chunked-Ende von esp-idf-svc nicht dahinter landet
+    if out.raw { sock.close(SHUT_WR); }
+    Ok(())
+}
+
+/// Anfrage nicht vollstaendig angekommen: Fehlerantwort, danach Verbindung zu (der Rest des Anfragekoerpers waere sonst
+/// die naechste "Anfrage").
+fn refuse(mut req: Request<&mut EspHttpConnection>, code: u16, text: &str, body: &[u8]) -> anyhow::Result<()> {
+    let sock = Sock::of(&mut req);
+    let ok = match req.into_response(code, Some(text), &[("Content-Type", "text/plain"), ("Connection", "close")]) {
+        Ok(mut r) => r.write_all(body).is_ok(),
+        Err(_) => false,
+    };
+    if ok { sock.write(b"0\r\n\r\n"); }
+    sock.close(if ok { SHUT_WR } else { SHUT_RDWR });
     Ok(())
 }
 

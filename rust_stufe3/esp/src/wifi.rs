@@ -37,6 +37,7 @@ pub struct EspWifiPlat {
     mdns: Option<EspMdns>,
     pub flags: Arc<Flags>,
     started: bool,
+    off: bool,
     _subs: (EspSubscription<'static, System>, EspSubscription<'static, System>),
 }
 
@@ -57,7 +58,7 @@ impl EspWifiPlat {
         })?;
         let f2 = flags.clone();
         let s2 = sys.subscribe::<IpEvent, _>(move |ev| { if let IpEvent::DhcpIpAssigned(_) = ev { f2.sta_ip.store(true, Ordering::SeqCst); } })?;
-        Ok(EspWifiPlat { wifi, nvs_part, nvs: None, mdns: None, flags, started: false, _subs: (s1, s2) })
+        Ok(EspWifiPlat { wifi, nvs_part, nvs: None, mdns: None, flags, started: false, off: false, _subs: (s1, s2) })
     }
 
     pub fn ap_ip(&self) -> String { self.wifi.ap_netif().get_ip_info().map(|i| i.ip.to_string()).unwrap_or_default() }
@@ -94,7 +95,16 @@ impl WifiPlat for EspWifiPlat {
         if matches!(m, RadioMode::Off | RadioMode::Ap) { self.flags.want_sta.store(false, Ordering::SeqCst); }
         unsafe {
             match m {
-                RadioMode::Off => { esp_wifi_stop(); self.started = false; }
+                // wie Arduino WiFi.mode(WIFI_OFF): Treiber ganz abbauen, damit Bluetooth den Speicher bekommt. Endgueltig bis zum
+                // Neustart (die Zustandsmaschine verlaesst Mode::Off nicht); `wifi` wird nie verworfen, sein Drop riefe deinit erneut.
+                RadioMode::Off => {
+                    esp_wifi_stop();
+                    let e = esp_wifi_deinit();
+                    if e != ESP_OK as esp_err_t { log::warn!("esp_wifi_deinit: {}", e); }
+                    self.started = false;
+                    self.off = true;
+                }
+                _ if self.off => log::warn!("WLAN ist bis zum Neustart abgebaut"),
                 _ => {
                     let mode = match m { RadioMode::Sta => wifi_mode_t_WIFI_MODE_STA, RadioMode::Ap => wifi_mode_t_WIFI_MODE_AP, _ => wifi_mode_t_WIFI_MODE_APSTA };
                     esp_wifi_set_mode(mode);

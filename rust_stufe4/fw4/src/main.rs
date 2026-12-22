@@ -51,7 +51,8 @@ fn state_clear(m: u32) { unsafe { comm::system_state &= !m; } }
 #[panic_handler]
 fn panic(info: &PanicInfo) -> ! {
     hw::puts("PANIC\r\n");
-    crash::store_panic(info.location().map(|l| l.line()).unwrap_or(0));
+    let (file, line) = info.location().map(|l| (l.file(), l.line())).unwrap_or(("?", 0));
+    crash::store_panic(file, line);
     cortex_m::peripheral::SCB::sys_reset();
 }
 
@@ -79,6 +80,13 @@ fn main() -> ! {
     crash::demo();
     #[cfg(feature = "flashtest")]
     { flash::selftest(); loop { cortex_m::asm::wfi(); } }
+    // vor dem Watchdog: Loeschen haelt die CPU je Sektor 1 bis 2 s an
+    #[cfg(not(feature = "replay"))]
+    match flash::InternalFlash.erase_staging() {
+        Ok(0) => {}
+        Ok(_) => hw::puts("Zwischenablage geloescht\r\n"),
+        Err(_) => hw::puts("Zwischenablage: Flash-Fehler\r\n"),
+    }
     #[cfg(not(feature = "replay"))]
     crash::iwdg_start();
     #[cfg(not(feature = "replay"))]
@@ -153,7 +161,7 @@ fn main() -> ! {
                     let new_gnss = comm::GNSS_new_data_ready != 0;
                     comm::cycle(); nmea_out::service(); can_out::poll(); can_out::cycle(CYCLES);
                     #[cfg(feature = "sd")]
-                    if let Some(s) = store.as_mut() { s.cycle(new_gnss); }
+                    store.cycle(new_gnss);
                     #[cfg(feature = "usb")]
                     usb::poll();
                     if CYCLES % 50 == 0 { comm::stack_scan(); }

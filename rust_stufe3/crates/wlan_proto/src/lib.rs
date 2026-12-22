@@ -1,7 +1,10 @@
 //! SPI-Protokoll ESP32 (Master) <-> STM32 (Slave), Rust-Portierung von
 //! `wlan_link_protocol.{h,cpp}` und `wlan_link_client.cpp` (Larus, GPL-3.0).
-//! no_std, keine Heap-Nutzung. Hardwarezugriff nur ueber das Trait [`Hal`].
+//! no_std; die drei grossen Puffer liegen auf dem Heap (`alloc`), damit weder `Link` beim Verschieben noch ein Aufruf
+//! mehrere KB Stack braucht. Hardwarezugriff nur ueber das Trait [`Hal`].
 #![no_std]
+extern crate alloc;
+use alloc::{vec, vec::Vec};
 
 pub const CHUNK_SIZE: usize = 4096;
 pub const MAX_FILENAME: usize = 48;
@@ -286,9 +289,9 @@ const CAN_RESP_BUF: usize = CAN_RESP_LEN + CAN_MAX_CAPTURED * CAN_FRAME_LEN + 4;
 pub struct Link<H: Hal> {
     pub hal: H,
     next_seq: u32,
-    chunk_buf: [u8; RESP_BUF],
-    can_req: [u8; CAN_REQ_BUF],
-    can_resp: [u8; CAN_RESP_BUF],
+    chunk_buf: Vec<u8>,
+    can_req: Vec<u8>,
+    can_resp: Vec<u8>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -300,7 +303,7 @@ pub struct Reply {
 
 impl<H: Hal> Link<H> {
     pub fn new(hal: H) -> Self {
-        Link { hal, next_seq: 0, chunk_buf: [0; RESP_BUF], can_req: [0; CAN_REQ_BUF], can_resp: [0; CAN_RESP_BUF] }
+        Link { hal, next_seq: 0, chunk_buf: vec![0; RESP_BUF], can_req: vec![0; CAN_REQ_BUF], can_resp: vec![0; CAN_RESP_BUF] }
     }
 
     /// `begin()`: Sequenznummer zufaellig starten.
@@ -552,13 +555,13 @@ impl<H: Hal> Link<H> {
     /// `data_out` braucht Platz fuer CHUNK_SIZE Byte. Rueckgabe: gueltige Bytes.
     pub fn download_chunk(&mut self, chunk_index: u32, data_out: &mut [u8], nack_out: &mut u8) -> Option<u32> {
         let seq = self.take_seq();
-        let mut buf = core::mem::replace(&mut self.chunk_buf, [0; RESP_BUF]);
+        let mut buf = core::mem::take(&mut self.chunk_buf);
         let r = self.download_chunk_inner(chunk_index, seq, &mut buf, data_out, nack_out);
         self.chunk_buf = buf;
         r
     }
 
-    fn download_chunk_inner(&mut self, chunk_index: u32, seq: u32, buf: &mut [u8; RESP_BUF], data_out: &mut [u8], nack_out: &mut u8) -> Option<u32> {
+    fn download_chunk_inner(&mut self, chunk_index: u32, seq: u32, buf: &mut [u8], data_out: &mut [u8], nack_out: &mut u8) -> Option<u32> {
         let h = self.exchange_retry(ft::DOWNLOAD_CHUNK_REQUEST, seq, &chunk_index.to_le_bytes(), None, &mut buf[..], 4, DOWNLOAD_CHUNK_RESPONSE_TIMEOUT_MS, false)?;
         if h.frame_type == ft::NACK {
             *nack_out = buf[4];
@@ -644,15 +647,15 @@ impl<H: Hal> Link<H> {
         if to_send.len() > CAN_MAX_SEND {
             return None;
         }
-        let mut req = core::mem::replace(&mut self.can_req, [0; CAN_REQ_BUF]);
-        let mut rbuf = core::mem::replace(&mut self.can_resp, [0; CAN_RESP_BUF]);
+        let mut req = core::mem::take(&mut self.can_req);
+        let mut rbuf = core::mem::take(&mut self.can_resp);
         let r = self.can_inner(to_send, captured_out, &mut req, &mut rbuf);
         self.can_req = req;
         self.can_resp = rbuf;
         r
     }
 
-    fn can_inner(&mut self, to_send: &[CanFrame], captured_out: &mut [CanFrame], req: &mut [u8; CAN_REQ_BUF], rbuf: &mut [u8; CAN_RESP_BUF]) -> Option<(CanResponse, bool)> {
+    fn can_inner(&mut self, to_send: &[CanFrame], captured_out: &mut [CanFrame], req: &mut [u8], rbuf: &mut [u8]) -> Option<(CanResponse, bool)> {
         let n = to_send.len();
         req[0..2].copy_from_slice(&(n as u16).to_le_bytes());
         req[2] = 0;

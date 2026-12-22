@@ -6,7 +6,8 @@ fn main() {
     let (mut i, mut n, mut bad) = (0usize, 0u32, 0u32);
     let mut cnt = std::collections::BTreeMap::new();
     while i < w.len() {
-        if w[i] == 0xffff_ffff || w[i] == 0 { break; } // unbeschriebener Rest
+        // Fuellwort an einer Satzgrenze: nur in Ordnung, wenn dahinter gar nichts mehr steht. Sonst fehlen Daten mitten in der Datei.
+        if w[i] == 0xffff_ffff || w[i] == 0 { if w[i..].iter().any(|&x| x != w[i]) { bad += 1; } break; }
         let rec = w[i];
         let (ty, sz) = if rec & 0xffff == 0xffff {
             if i + 2 >= w.len() { bad += 1; break; }
@@ -22,6 +23,7 @@ fn main() {
         i += 1 + sz as usize;
         if i > w.len() { bad += 1; break; }
     }
+    if b.len() % 4 != 0 { bad += 1; }
     println!("Saetze {} fehlerhaft {} Woerter gelesen {} von {}", n, bad, i, w.len());
     for (t, c) in cnt { println!("  Typ {:3}: {}", t, c); }
 }
