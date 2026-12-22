@@ -80,7 +80,29 @@ jobs:
         shard: [0, 1, 2, 3]
     steps:
       - uses: actions/checkout@v4
-      - run: ci/mutanten.sh ${{ matrix.shard }} 4
+      - name: Werkzeuge
+        run: |
+          command -v clang++ || { sudo apt-get update -qq; sudo apt-get install -y -qq clang; }
+          command -v cargo || { curl -fsSL https://sh.rustup.rs | sh -s -- -y --profile minimal; echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"; }
+      - name: Stufe 0
+        run: ci/mutanten.sh ${{ matrix.shard }} 4
+      - name: Stufe 3 (ESP32-Bibliotheken; je Teil andere)
+        if: ${{ !cancelled() }}
+        working-directory: rust_stufe3
+        env:
+          LARUS_WLAN: ${{ github.workspace }}/ref/sw_esp32/wlan_link
+        run: |
+          set -o pipefail
+          case ${{ matrix.shard }} in
+            0) L="./mut_core.sh can 10" ;;
+            1) L="./mut_core.sh wifi 10" ;;
+            2) L="./mut_core.sh nmea 10" ;;
+            3) L="./mut_web.sh 10" ;;
+          esac
+          F=0
+          $L 2>&1 | tee -a ../ergebnis/mutanten_stufe3_${{ matrix.shard }}.txt || F=1
+          if [ ${{ matrix.shard }} = 1 ]; then ./mut_client.sh 10 2>&1 | tee -a ../ergebnis/mutanten_stufe3_1.txt || F=1; fi
+          exit $F
       - uses: actions/upload-artifact@v4
         if: always()
         with:

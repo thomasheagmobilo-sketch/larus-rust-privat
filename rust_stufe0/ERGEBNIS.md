@@ -234,7 +234,7 @@ Das erklaert auch, warum eine ULP-Toleranz beim Vergleich Firmware gegen Port ni
 
 - **(Stand Einheit 4; ueberholt, siehe 11 und 15)** Nicht portiert war: `compass_calibrator_3D::calculate()`, `earth_induction_model`, `sensor_orientation_setup`, `navigator`, `wind_observer`, `soaring_flight_averager`, `airborne_detector`,
   `gyro_gain_adjust` - alle inzwischen portiert; nur `organizer` fehlt. Ein Replay des echten Navigator-Pfads (GNSS-Fix, Wind, Thermik) ist deshalb nicht moeglich; die Flugnachbildung testet atmosphere + AHRS + Druckvario auf Modulebene ohne GNSS.
-- **(ueberholt, siehe 13.2)** **Kein echter Flug**: auf dem Mac liegt keine .f37-Datei, aber `.lrsx.f124`-Mitschnitte eines echten Fluges (13.06.2026); damals nicht benutzt: die vorhandenen `.lrsx` (A_basis/G1_gnss/V1_sensor) sind Renode-Erzeugnisse (6 MB), `sw_tools/flight_player`/`sensor_data_analyzer` sind nicht gebaut. Verwendet wurde der
+- **(ueberholt, siehe 13.2)** **Kein echter Flug**: auf dem Mac liegt keine .f37-Datei, aber `.lrsx.f124`-Mitschnitte eines echten Fluges; damals nicht benutzt: die vorhandenen `.lrsx` (A_basis/G1_gnss/V1_sensor) sind Renode-Erzeugnisse (6 MB), `sw_tools/flight_player`/`sensor_data_analyzer` sind nicht gebaut. Verwendet wurde der
   synthetische Sensorflug; GNSS-Pfade (`update_compass` mit gueltiger GNSS-Beschleunigung, `update_diff_GNSS`, Kreisflug-Lernen) sind nur durch die 500 Zufallsfaelle abgedeckt, nicht durch den Flug.
 - `update_experimental` ist nur gegen den Host geprueft (siehe oben).
 - Die FMA-Muster gelten fuer die hier benutzte Compilerversion und -flags (arm-none-eabi-g++ 14.3 -O3 -mcpu=cortex-m4); die Firmware nutzt ihre eigene Toolchain-Version; eine andere GCC-Version oder LTO kann die Kontraktion aendern.
@@ -287,7 +287,7 @@ Abdeckung: 158 mit "in der Luft", 62 mit Kreisflug, 14 mit Landung, 239 mit Wind
 Ergebnis: **Host 0 Abweichungen; Geraet (O0) 1 Abweichung = `powf` (Abschnitt 12), sonst 0.**
 
 ### 13.2 Flugwiedergabe mit echten Larus-Daten (Aufgabe 4)
-Quelle (nur gelesen): `<ARCHIV>` (Wellenflug 13.06.2026, gleiche Daten wie in der Memory "Larus-Logs"). Eine echte `.f37` liegt nicht auf dem Mac. Die `.f124`-Dateien enthalten Rohsensoren (acc, gyro, mag, ext. mag, Pitot, statischer Druck), GNSS (Geschwindigkeit, Hoehe, Zeit, D-GNSS-Kurs, Fix-Typ) UND die Ausgabe der echten Firmware (IAS, TAS, Vario, Wind, Lage, ...) mit 100 Hz.
+Quelle (nur gelesen): `<ARCHIV>` (ein echter Wellenflug). Eine echte `.f37` liegt nicht auf dem Mac. Die `.f124`-Dateien enthalten Rohsensoren (acc, gyro, mag, ext. mag, Pitot, statischer Druck), GNSS (Geschwindigkeit, Hoehe, Zeit, D-GNSS-Kurs, Fix-Typ) UND die Ausgabe der echten Firmware (IAS, TAS, Vario, Wind, Lage, ...) mit 100 Hz.
 `replay/extract.py` zieht die Spalten in eine Doppelfloat-Tabelle (`replay/*.f64`, nicht im Git); `algo/harness/src/bin/replay.rs` speist Rust-Navigator und (`replay_ref.cpp`) die Original-`navigator.cpp` mit denselben Saetzen (Druck, Pitot, neuer GNSS-Satz bei Zeitaenderung, 100-Hz-Update, alle 10 Saetze 10-Hz-Update + Ausgabe).
 sw_tools `sensor_data_analyzer`/`flight_player` wurden nicht gebaut (Linux-Binaer bzw. Qt/Python-Programm); der eigene Treiber ersetzt sie fuer den Navigator-Pfad.
 Drei Mitschnitte: 080609 (569.419 Saetze = **94,9 min**), 062618 (272.056 = 45,3 min), 094159 (116.935 = 19,5 min); zusammen 958.410 Saetze = 2,66 h, 95.839 Ausgaben x 40 Werte.
@@ -448,7 +448,7 @@ Alle Laeufe ohne Fehlerzaehler, 2291 NMEA-Saetze (ohne PLARF), 157,0 s virtuelle
 |---|---|
 | synthetisch: C++ gegen Navigator-Mix | 383 von 2291 (16,7 %) |
 | synthetisch: Atmosphaere+Vario-Mix gegen Navigator-Mix | 308 (13,4 %) |
-| echt (Welle, 150 s ab 3860 s, Flug 260613_080609): C++ gegen Navigator-Mix | 1745 (76,2 %) |
+| echt (Welle, 150 s ab 3860 s, Flug 080609): C++ gegen Navigator-Mix | 1745 (76,2 %) |
 | echt: C++ gegen Atmosphaere+Vario-Mix | 1162 (50,7 %) |
 | echt: Atmosphaere+Vario-Mix gegen Navigator-Mix | 1602 (69,9 %) |
 Einordnung (ehrlich): Der Atmosphaere+Vario-Mix ist im Host-Test bitgenau, und trotzdem weicht er auf dem echten Flug in 50,7 % der Saetze ab. Die Hauptursache ist also die Zeitverschiebung im Simulator (Rust-Code braucht andere Instruktionszahl, der Simulator zaehlt virtuelle Zeit, Abtastzeitpunkte rutschen um einen Takt; sichtbar an GPGGA-Zeitfeld 1 s) und nicht die Navigator-Logik. Im Kreisflug des echten Flugs wirkt jeder Takt Verschiebung stark (Lage-Feld 3 bis 3,5 Grad, Wind-Richtung bis 359 = Umlauf 0/360, Variometer bis 4 m/s). Der Navigator-Anteil ist damit nicht sauber abtrennbar. Nicht gemacht: Vergleich mit identischem -O0 beider Firmwares und zeitneutrale Einspeisung (waere der naechste Schritt). Das Bitgleich-Argument fuer den Navigator bleibt der Host-Pruefstand (Abschnitt 13/14). Hinweis: Echtflug ist D-GNSS (Fix 3), der Simulator laeuft im M9N-Modus (Kurs aus Magnetometer).

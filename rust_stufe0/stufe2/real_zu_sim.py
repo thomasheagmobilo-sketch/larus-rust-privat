@@ -14,7 +14,7 @@ h, mi, se = int(r[0, C['hh']]), int(r[0, C['mm']]), int(r[0, C['ss']])
 d0 = datetime.datetime(2026, 6, 13, h, mi, se)
 T0 = 12.0
 with open(gout, 'w') as g:
-    g.write('# Echtflug-Ausschnitt 260613_080609, Start %.0f s, %.0f s (real_zu_sim.py)\n# start_utc=%s\n' % (s0, dur, d0.strftime('%Y-%m-%dT%H:%M:%SZ')))
+    g.write('# Echtflug-Ausschnitt 080609, Start %.0f s, %.0f s (real_zu_sim.py)\n# start_utc=%s\n' % (s0, dur, d0.strftime('%Y-%m-%dT%H:%M:%SZ')))
     g.write('t_s,lat_deg,lon_deg,alt_m,gs_mps,track_deg,vario_mps,druck_hpa,temp_c,staudruck_pa,ax,ay,az,gx,gy,gz,roll_deg,pitch_deg,yaw_deg,phase\n')
     for i in range(0, len(r), 10):
         x = r[i]
