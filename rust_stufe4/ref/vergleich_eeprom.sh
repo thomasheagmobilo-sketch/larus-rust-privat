@@ -17,7 +17,7 @@ vergleiche() { # name args...
     echo "DIFF  $n ($zeilen Zeilen)"; diff build/skripte/$n.cpp.out build/skripte/$n.rs.out | head -6; fail=1
   fi
 }
-for k in ${KINDS:-swap recovery}; do vergleiche $k $k; done
+for k in ${=KINDS:-swap recovery}; do vergleiche $k $k; done
 for s in $(seq 1 ${ZUFALL:-40}); do vergleiche zufall$s random $s 600; done
 for s in $(seq 1 ${GROSS:-10}); do vergleiche gross$s random $((1000+s)) 1500 big; done
 exit $fail
