@@ -44,7 +44,9 @@ jobs:
           cp $R/larus_esp "$RUNNER_TEMP/out/app.elf"
           cargo build --release --features selftest
           cp $R/larus_esp "$RUNNER_TEMP/out/selftest.elf"
-          cp $R/bootloader.bin $R/partition-table.bin "$RUNNER_TEMP/out/"
+          find $R/build -path "*/out/build/bootloader/bootloader.bin" -exec cp {} "$RUNNER_TEMP/out/" \;
+          find $R/build -path "*/out/build/partition_table/partition-table.bin" -exec cp {} "$RUNNER_TEMP/out/" \;
+          test -f "$RUNNER_TEMP/out/bootloader.bin"; test -f "$RUNNER_TEMP/out/partition-table.bin"
           C=$(find target -name sdkconfig -path "*esp-idf-sys*" | head -1)
           for w in CONFIG_FREERTOS_HZ=1000 CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE=y CONFIG_LWIP_NETIF_LOOPBACK=y; do grep -x "$w" "$C"; done
       - uses: actions/upload-artifact@v4
