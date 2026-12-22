@@ -116,6 +116,8 @@ fn main() -> anyhow::Result<()> {
         }
         loops = loops.wrapping_add(1);
         if loops % 10000 == 0 { log::info!("Stack-Reserve (Bytes) main={}", unsafe { uxTaskGetStackHighWaterMark(core::ptr::null_mut()) }); }
+        #[cfg(feature = "selftest")]
+        if loops % 2000 == 0 { log::info!("PROBE: Heap frei={} min={} groesster={}", unsafe { esp_get_free_heap_size() }, unsafe { esp_get_minimum_free_heap_size() }, unsafe { heap_caps_get_largest_free_block(MALLOC_CAP_8BIT) }); }
         std::thread::sleep(std::time::Duration::from_millis(1));
     }
 }

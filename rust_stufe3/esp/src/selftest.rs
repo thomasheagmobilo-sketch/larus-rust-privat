@@ -5,7 +5,7 @@ use std::time::{Duration, Instant};
 use esp_idf_svc::nvs::{EspDefaultNvsPartition, EspNvs};
 use esp_idf_svc::sys::*;
 
-macro_rules! st { ($($t:tt)*) => { println!("ST: {}", format!($($t)*)) } }
+macro_rules! st { ($($t:tt)*) => { log::info!("ST: {}", format!($($t)*)) } }
 fn ms(t: Instant) -> u128 { t.elapsed().as_millis() }
 fn sleep(m: u64) { std::thread::sleep(Duration::from_millis(m)) }
 fn show(b: &[u8], n: usize) -> String { String::from_utf8_lossy(&b[..b.len().min(n)]).escape_debug().to_string() }
