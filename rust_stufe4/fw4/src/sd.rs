@@ -92,13 +92,16 @@ fn write_block(sector: u32, data: &[u8]) -> bool {
     }
     while rd(STA) & (1 << 10) == 0 { if millis().wrapping_sub(t) > 500 { return false; } }
     wr(ICR, 0x5FF);
-    // Programmierzeit der Karte abwarten (CMD13, Zustand "tran")
+    // Programmierzeit der Karte abwarten (CMD13, Zustand "tran"). Zeitlimit nach SD-Spezifikation (Schreib-Busy SDHC 250 ms,
+    // SDXC 500 ms). Vorher 1000 Abfragen: bei 24 MHz dauert CMD13 samt Antwort nur ca. 7 us -> nach ca. 7-10 ms "Fehler",
+    // und ein Schreibfehler beendet das Log fuer den ganzen Flug.
     let rca = unsafe { RCA };
-    for _ in 0..1000 {
+    let t = millis();
+    loop {
         if command(13, rca << 16, 1).is_err() { return false; }
         if (rd(RESP1) >> 9) & 0xF == 4 { return true; }
+        if millis().wrapping_sub(t) > 500 { return false; }
     }
-    false
 }
 
 // ---- diskio fuer FatFs ----

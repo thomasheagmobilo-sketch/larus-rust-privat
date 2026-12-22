@@ -13,7 +13,7 @@ const MAGIC: u32 = 0xC4A5_D001;
 #[derive(Clone, Copy)]
 pub struct CrashDump {
     pub magic: u32,
-    pub kind: u32,       // 1 HardFault, 2 Panic, 3 Watchdog-Fruehwarnung
+    pub kind: u32,       // 1 HardFault, 2 Panic, 3 Watchdog-Fruehwarnung, 4 IWDG-Reset (Haenger)
     pub regs: [u32; 8],  // r0 r1 r2 r3 r12 lr pc xpsr
     pub sp: u32,
     pub cfsr: u32, pub hfsr: u32, pub mmfar: u32, pub bfar: u32,
@@ -51,10 +51,31 @@ pub fn check_previous() {
         puts("ABSTURZBERICHT kind="); put_hex(d.kind); puts(" pc="); put_hex(d.regs[6]); puts(" lr="); put_hex(d.regs[5]);
         puts(" cfsr="); put_hex(d.cfsr); puts(" hfsr="); put_hex(d.hfsr); puts(" t="); put_hex(d.ms); puts("\r\n");
         unsafe { core::ptr::write_volatile(CRASH_DUMP.as_mut_ptr(), blank()); }
+    } else if rd(RCC_CSR) & (1 << 29) != 0 {
+        // Reset durch den IWDG (Haenger, kein Bericht moeglich): fuer den Bericht auf der Karte festhalten
+        let mut d = blank(); d.kind = 4;
+        unsafe { LAST_CRASH = d; LAST_CRASH_KIND = 4; }
+        puts("ABSTURZBERICHT kind=4 (IWDG)\r\n");
     }
+    modify(RCC_CSR, 0, 1 << 24);   // RMVF: Reset-Flags loeschen
 }
+const RCC_CSR: u32 = 0x4002_3874;
 
 pub fn trigger() -> u32 { unsafe { core::ptr::read_volatile(CRASH_TRIGGER.as_ptr()) } }
+
+/// IWDG starten: Teiler 64, Nachladewert 4095 -> 8,2 s bei LSI 32 kHz (Datenblatt LSI 17..47 kHz: 5,6..15,4 s).
+/// Laenger als das langste gewollte Blockieren der Hauptschleife (Flash-Sektor loeschen max. 2 s, SD-Zeitlimits), dafuer ohne
+/// Fruehwarnung; der Grund des Resets steht beim naechsten Start in RCC_CSR (IWDGRSTF) und wird als Bericht kind=4 gemeldet.
+/// Bewusst nicht der WWDG der C++-Firmware: dessen 50-ms-Fenster passt nicht zu den blockierenden SD-/Flash-Zugriffen dieser Schleife.
+pub fn iwdg_start() {
+    use crate::hw::IWDG;
+    wr(IWDG, 0xCCCC);
+    wr(IWDG, 0x5555);
+    wr(IWDG + 4, 4);          // PR: /64
+    wr(IWDG + 8, 0xFFF);      // RLR
+    let mut n = 0u32; while rd(IWDG + 0xC) & 3 != 0 { n += 1; if n > 1_000_000 { break; } }
+    crate::hw::wdt_feed();
+}
 
 pub fn wwdg_init() {
     modify(RCC_APB1ENR, 0, 1 << 11);

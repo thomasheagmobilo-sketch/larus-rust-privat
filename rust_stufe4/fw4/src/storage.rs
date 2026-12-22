@@ -17,7 +17,12 @@ const UID: u32 = 0x1FFF_7A10;
 extern "C" {
     fn larus_log_sync() -> i32;
     fn larus_mkdir(name: *const u8) -> i32;
+    fn larus_exists(name: *const u8) -> i32;
 }
+
+/// f_sync-Abstand in 100-Hz-Zyklen. C++: U_SD_WRITE_TO_SYNC_FACTOR, "f_sync about every 6s: lost at most that much on power off".
+/// Vorher 1000 (10 s); dazu kam, dass vor dem ersten f_sync die ganze Datei verloren war (Absturz nach 6 s: Datei mit 0 Byte).
+const SYNC_CYCLES: u32 = 500;
 
 pub struct Storage { log: Option<LogFile>, tried: bool, old_state: u32, events: u32, n: u32 }
 
@@ -46,13 +51,25 @@ impl Storage {
         let mut base = [0u8; 40];
         let len = sdlog::format_time(&mut base, t, ".lrsx");
         name[7..7 + len].copy_from_slice(&base[..len]);
-        let mut f = LogFile::open(&name[..8 + len]);
+        // wie uSD_handler.cpp: "Without new GNSS data the time stamp repeats: never overwrite a file." -> _01 .. _99 anhaengen
+        // (ohne Fix heisst jede Datei 700101_000000.lrsx; vorher ueberschrieb FA_CREATE_ALWAYS das Log des letzten Starts)
+        let stem = 7 + len - 5;
+        let mut number = 1u32;
+        while number < 100 && unsafe { larus_exists(name.as_ptr()) } == 1 {
+            name[stem] = b'_'; name[stem + 1] = b'0' + (number / 10) as u8; name[stem + 2] = b'0' + (number % 10) as u8;
+            name[stem + 3..stem + 8].copy_from_slice(b".lrsx"); name[stem + 8] = 0;
+            number += 1;
+        }
+        let end = name.iter().position(|&c| c == 0).unwrap_or(name.len() - 1);
+        let mut f = LogFile::open(&name[..end + 1]);
         let uid = [rd(UID), rd(UID + 4), rd(UID + 8), 0];
         let mut ee = [0u32; 256];
         let words = crate::config::dump(&mut ee);
         let state = unsafe { comm::system_state };
         // SHA256 der Firmware wird hier nicht berechnet (Nullen)
         if !sdlog::header(&mut f, uid, &[0; 32], &ee[..words], state) { unsafe { SDLOG_ERRORS += 1; } return; }
+        // Kopf sofort sichern: sonst bleibt die Datei bis zum ersten f_sync leer (Verzeichniseintrag mit Laenge 0)
+        if unsafe { larus_log_sync() } != 0 { unsafe { SDLOG_ERRORS += 1; } return; }
         self.old_state = state;
         self.log = Some(f);
         puts("Log offen\r\n");
@@ -84,7 +101,7 @@ impl Storage {
             f.write(&v)
         };
         crate::nmea_out::reset();
-        let ok = ok && (self.n % 1000 != 0 || unsafe { larus_log_sync() } == 0);
+        let ok = ok && (self.n % SYNC_CYCLES != 0 || unsafe { larus_log_sync() } == 0);
         unsafe {
             SDLOG_BYTES = f.bytes;
             SDLOG_MAX_MS = SDLOG_MAX_MS.max(millis().wrapping_sub(t0));

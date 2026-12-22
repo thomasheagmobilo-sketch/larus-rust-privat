@@ -18,7 +18,7 @@ impl InternalFlash {
     fn lock(&self) { wr(CR, rd(CR) | (1 << 31)); }
     fn wait(&self) -> Result<(), FlashError> {
         let mut n = 0u32;
-        while rd(SR) & BSY != 0 { n += 1; if n > 50_000_000 { return Err(FlashError); } }
+        while rd(SR) & BSY != 0 { n += 1; if n & 0xFFFF == 0 { crate::hw::wdt_feed(); } if n > 50_000_000 { return Err(FlashError); } }
         let s = rd(SR);
         wr(SR, s & (ERR_MASK | 1));
         if s & ERR_MASK != 0 { Err(FlashError) } else { Ok(()) }

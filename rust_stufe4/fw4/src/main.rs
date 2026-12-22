@@ -73,6 +73,8 @@ fn main() -> ! {
     #[cfg(feature = "flashtest")]
     { flash::selftest(); loop { cortex_m::asm::wfi(); } }
     #[cfg(not(feature = "replay"))]
+    crash::iwdg_start();
+    #[cfg(not(feature = "replay"))]
     { if !config::init() { hw::puts("CONFIG: Flash-Fehler, Vorgaben\r\n"); } }
     #[cfg(all(feature = "sd", not(feature = "replay")))]
     let mut store = storage::start();
@@ -100,6 +102,7 @@ fn main() -> ! {
     let mut pitot = pitot::Pitot::new();
     let mut seen = 0u32;
     loop {
+        hw::wdt_feed();
         unsafe { RESTARTS += 1; }
         state_clear(MTI_SENSOR_AVAILABLE);
         // Drucksensor (I2C2)
@@ -120,6 +123,7 @@ fn main() -> ! {
         let mut buf = [0u8; mti::BUF];
         loop {
             if !mti::wait_drdy(&mut seen, 15) { hw::puts("MTi Ausfall\r\n"); break; }
+            hw::wdt_feed();
             mti::read_data(&mut buf, &mut v);
             state_set(MTI_SENSOR_AVAILABLE);
             // Sensoren: je 100-Hz-Zyklus ein Schritt, wie die 10-ms-Aufgaben der C++-Firmware
@@ -150,6 +154,8 @@ fn main() -> ! {
                 }
                 #[cfg(feature = "crashinject")]
                 if CYCLES == 600 && crash::LAST_CRASH_KIND == 0 { core::arch::asm!("udf #0"); }
+                #[cfg(feature = "hanginject")]
+                if CYCLES == 600 && crash::LAST_CRASH_KIND == 0 { hw::puts("HAENGER\r\n"); loop { core::hint::spin_loop(); } }
             }
         }
     }

@@ -39,8 +39,16 @@ static int mount_once(void) { if (mounted) return 0; FRESULT r = f_mount(&fs, ""
 int larus_log_open(const char *name)
 {
   FRESULT r = (FRESULT)mount_once(); if (r) return 100 + r;
-  r = f_open(&logf, name, FA_CREATE_ALWAYS | FA_WRITE);
+  /* wie out_file/flex_file der C++-Firmware: eine vorhandene Datei nie ueberschreiben */
+  r = f_open(&logf, name, FA_CREATE_NEW | FA_WRITE);
   return r ? 200 + r : 0;
+}
+/* 1 = Datei vorhanden (f_stat ok), 0 = nicht vorhanden, sonst negativ */
+int larus_exists(const char *name)
+{
+  FILINFO fi; FRESULT r = (FRESULT)mount_once(); if (r) return -100 - (int)r;
+  r = f_stat(name, &fi);
+  return r == FR_OK ? 1 : (r == FR_NO_FILE || r == FR_NO_PATH) ? 0 : -200 - (int)r;
 }
 int larus_log_write(const void *p, unsigned n)
 {

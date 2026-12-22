@@ -51,7 +51,11 @@ pub fn clock_init(syst: &mut cortex_m::peripheral::SYST) {
     syst.enable_interrupt();
 }
 
-pub fn delay_ms(ms: u32) { let t = millis(); while millis().wrapping_sub(t) < ms { cortex_m::asm::wfi(); } }
+pub fn delay_ms(ms: u32) { wdt_feed(); let t = millis(); while millis().wrapping_sub(t) < ms { cortex_m::asm::wfi(); } wdt_feed(); }
+
+/// Unabhaengiger Watchdog (IWDG, LSI): nachladen. Harmlos, solange er nicht gestartet ist.
+pub const IWDG: u32 = 0x4000_3000;
+#[inline(always)] pub fn wdt_feed() { wr(IWDG, 0xAAAA); }
 
 pub fn gpio_clock_all() {
     // GPIOA..D, DMA1, DMA2
