@@ -68,6 +68,18 @@ fn method_of(m: HM) -> Option<Method> { match m { HM::Get => Some(Method::Get), 
 
 fn handle_one(app: &Arc<Mutex<App>>, mut req: Request<&mut EspHttpConnection>, hm: HM) -> anyhow::Result<()> {
     let uri = req.uri().to_string();
+    #[cfg(feature = "selftest")]
+    if uri.starts_with("/st_trunc") {
+        // wie ein Download, dem nach 100 von 1000 Byte die Quelle wegbricht
+        use esp_idf_svc::handle::RawHandle as _;
+        let fd = unsafe { esp_idf_svc::sys::httpd_req_to_sockfd(req.connection().raw_connection()?.handle()) };
+        let mut out = HttpOut { req: Some(req), resp: None, hdrs: Vec::new(), clen: None, chunk: false, failed: false };
+        out.set_content_length(Some(1000));
+        out.send(200, "application/octet-stream", b"");
+        out.client_write(&[b'x'; 100]);
+        if uri == "/st_trunc_fix" { unsafe { esp_idf_svc::sys::lwip_shutdown(fd, 2); } }
+        anyhow::bail!("Quelle weg");
+    }
     let (path, query) = match uri.find('?') { Some(i) => (&uri[..i], &uri[i + 1..]), None => (&uri[..], "") };
     let route = method_of(hm).and_then(|m| Route::lookup(m, path));
     let route = match route {

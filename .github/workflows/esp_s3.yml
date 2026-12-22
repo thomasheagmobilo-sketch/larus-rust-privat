@@ -1,0 +1,54 @@
+name: ESP32-S3-Probebau
+
+# Nur im Branch s3-probe: S3-Variante der ESP32-App (ohne klassisches Bluetooth), mit und ohne Selbsttest.
+on:
+  push:
+    branches: [s3-probe]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: esp-s3-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  bau:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.espressif
+            ~/.cargo/registry
+          key: esp-s3-idf-5.4.2-${{ hashFiles('rust_stufe3/esp/Cargo.lock') }}
+      - name: Werkzeuge
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          sudo apt-get update -qq; sudo apt-get install -y -qq libudev-dev python3-venv ninja-build
+          curl -fsSL -o "$RUNNER_TEMP/espup" https://github.com/esp-rs/espup/releases/latest/download/espup-x86_64-unknown-linux-gnu
+          chmod +x "$RUNNER_TEMP/espup"; "$RUNNER_TEMP/espup" install --targets esp32s3 --export-file "$RUNNER_TEMP/export-esp.sh"
+          cargo install -q ldproxy --locked
+      - name: Bauen
+        working-directory: rust_stufe3/esp
+        run: |
+          . "$RUNNER_TEMP/export-esp.sh"
+          sed -i "s#<BAU>/larus/rust_stufe3/esp#$PWD#" sdkconfig.defaults
+          export ESP_IDF_TOOLS_INSTALL_DIR=global
+          R=target/xtensa-esp32s3-espidf/release
+          mkdir -p "$RUNNER_TEMP/out"
+          cargo build --release
+          cp $R/larus_esp "$RUNNER_TEMP/out/app.elf"
+          cargo build --release --features selftest
+          cp $R/larus_esp "$RUNNER_TEMP/out/selftest.elf"
+          cp $R/bootloader.bin $R/partition-table.bin "$RUNNER_TEMP/out/"
+          C=$(find target -name sdkconfig -path "*esp-idf-sys*" | head -1)
+          for w in CONFIG_FREERTOS_HZ=1000 CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE=y CONFIG_LWIP_NETIF_LOOPBACK=y; do grep -x "$w" "$C"; done
+      - uses: actions/upload-artifact@v4
+        with:
+          name: s3-probe
+          path: ${{ runner.temp }}/out
+          retention-days: 7

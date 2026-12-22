@@ -11,6 +11,7 @@ larus_web = { path = "../crates/larus_web" }
 larus_core = { path = "../crates/larus_core" }
 [features]
 qemu = []
+selftest = []
 [build-dependencies]
 embuild = "0.33"
 [workspace]

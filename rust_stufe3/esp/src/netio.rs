@@ -1,10 +1,6 @@
 //! TCP (std::net, nicht blockierend), UART-Treiber, Bluetooth-SPP und OTA fuer die Bruecken.
-use std::collections::VecDeque;
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
-use std::sync::{Arc, Mutex};
-use esp_idf_svc::bt::spp::{EspSpp, Mode, Role, Security, SppConfig, SppEvent};
-use esp_idf_svc::bt::{BtClassic, BtDriver};
 use esp_idf_svc::hal::delay::NON_BLOCK;
 use esp_idf_svc::hal::uart::UartDriver;
 use esp_idf_svc::nvs::EspDefaultNvsPartition;
@@ -52,16 +48,10 @@ impl CanNet for CanSock {
     fn peer_closed(&mut self, h: usize) -> bool { self.slab.get(h).map(|s| peek_closed(s)).unwrap_or(true) }
 }
 
-type BtRx = Arc<Mutex<(VecDeque<u8>, bool)>>;
-
-struct BtState { rx: VecDeque<u8>, handle: Option<u32>, cong: bool }
-
 pub struct NmeaEsp {
     listeners: Vec<TcpListener>,
     slab: Slab,
     uarts: Vec<UartDriver<'static>>,
-    bt_state: Arc<Mutex<BtState>>,
-    bt: Option<EspSpp<'static, BtClassic, Box<BtDriver<'static, BtClassic>>>>,
     nvs: EspDefaultNvsPartition,
     waiting: Vec<Option<TcpStream>>,
 }
@@ -72,28 +62,7 @@ impl NmeaEsp {
         for p in larus_core::nmea::TCP_PORTS {
             let l = TcpListener::bind(("0.0.0.0", p))?; l.set_nonblocking(true)?; listeners.push(l);
         }
-        Ok(NmeaEsp { listeners, slab: Slab::default(), uarts, bt_state: Arc::new(Mutex::new(BtState { rx: VecDeque::new(), handle: None, cong: false })), bt: None, nvs, waiting: vec![None, None, None] })
-    }
-}
-
-/// GAP-Rueckmeldungen wie BluetoothSerial ohne eigene Handler: Zahlenvergleich annehmen, alte PIN-Anfragen sofort ablehnen
-unsafe extern "C" fn gap_cb(event: esp_idf_svc::sys::esp_bt_gap_cb_event_t, param: *mut esp_idf_svc::sys::esp_bt_gap_cb_param_t) {
-    use esp_idf_svc::sys::*;
-    #[allow(non_upper_case_globals)]
-    match event {
-        esp_bt_gap_cb_event_t_ESP_BT_GAP_CFM_REQ_EVT => { esp_bt_gap_ssp_confirm_reply((*param).cfm_req.bda.as_mut_ptr(), true); }
-        esp_bt_gap_cb_event_t_ESP_BT_GAP_PIN_REQ_EVT => { let mut pin = [0u8; 16]; esp_bt_gap_pin_reply((*param).pin_req.bda.as_mut_ptr(), false, 0, pin.as_mut_ptr()); }
-        _ => {}
-    }
-}
-/// Name setzen, sichtbar und verbindbar schalten: ohne das findet kein Telefon das Geraet
-fn bt_visible(name: &str) -> bool {
-    use esp_idf_svc::sys::*;
-    let Ok(name) = std::ffi::CString::new(name) else { return false };
-    unsafe {
-        esp_bt_gap_register_callback(Some(gap_cb)) == ESP_OK as esp_err_t
-            && esp_bt_dev_set_device_name(name.as_ptr()) == ESP_OK as esp_err_t
-            && esp_bt_gap_set_scan_mode(esp_bt_connection_mode_t_ESP_BT_CONNECTABLE, esp_bt_discovery_mode_t_ESP_BT_GENERAL_DISCOVERABLE) == ESP_OK as esp_err_t
+        Ok(NmeaEsp { listeners, slab: Slab::default(), uarts, nvs, waiting: vec![None, None, None] })
     }
 }
 
@@ -130,36 +99,11 @@ impl NmeaIo for NmeaEsp {
             opt(IPPROTO_TCP, TCP_KEEPCNT, 3);
         }
     }
-    fn bt_begin(&mut self, name: &str) -> bool {
-        if self.bt.is_some() { return true; }
-        // Das Modem wird je Versuch neu entliehen (wie SerialBT.begin() nach end()); es laeuft nur ein Stack zugleich.
-        let modem = unsafe { esp_idf_svc::hal::modem::BluetoothModem::steal() };
-        let drv = match BtDriver::<BtClassic>::new(modem, Some(self.nvs.clone())) { Ok(d) => Box::new(d), Err(_) => return false };
-        let spp = match EspSpp::new(drv, &SppConfig { mode: Mode::Cb, ..Default::default() }) { Ok(s) => s, Err(_) => return false };
-        let st = self.bt_state.clone();
-        let ok = spp.subscribe(move |ev| {
-            let mut g = st.lock().unwrap();
-            match ev {
-                SppEvent::ServerOpen { handle, .. } => { g.handle = Some(handle); g.cong = false; }
-                SppEvent::Close { .. } => { g.handle = None; }
-                SppEvent::DataInd { length, data, .. } => { let s = unsafe { std::slice::from_raw_parts(data, length as usize) }; g.rx.extend(s.iter().copied()); }
-                SppEvent::Cong { cong, .. } => g.cong = cong,
-                _ => {}
-            }
-        }).is_ok() && bt_visible(name) && spp.start_server(Security::Authenticate, Role::Slave, 0, "ESP32SPP").is_ok();
-        // Fehlschlag: Stack sofort freigeben, sonst meldet der naechste Versuch faelschlich Erfolg (C++: SerialBT.end())
-        if ok { self.bt = Some(spp); }
-        ok
-    }
-    fn bt_end(&mut self) { self.bt = None; self.bt_state.lock().unwrap().handle = None; }
-    fn bt_has_client(&mut self) -> bool { self.bt_state.lock().unwrap().handle.is_some() }
-    fn bt_available(&mut self) -> usize { self.bt_state.lock().unwrap().rx.len() }
-    fn bt_read(&mut self) -> u8 { self.bt_state.lock().unwrap().rx.pop_front().unwrap_or(0) }
-    fn bt_write(&mut self, data: &[u8]) {
-        let (h, cong) = { let g = self.bt_state.lock().unwrap(); (g.handle, g.cong) };
-        if let (Some(h), Some(spp), false) = (h, self.bt.as_ref(), cong) {
-            for c in data.chunks(512) { let mut v = c.to_vec(); let _ = spp.write(h, &mut v); }
-        }
-    }
+    fn bt_begin(&mut self, _name: &str) -> bool { false }
+    fn bt_end(&mut self) {}
+    fn bt_has_client(&mut self) -> bool { false }
+    fn bt_available(&mut self) -> usize { 0 }
+    fn bt_read(&mut self) -> u8 { 0 }
+    fn bt_write(&mut self, _data: &[u8]) {}
     fn release(&mut self, h: usize) { self.slab.stop(h) }
 }

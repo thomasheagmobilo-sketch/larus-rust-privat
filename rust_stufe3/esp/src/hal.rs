@@ -2,11 +2,11 @@
 use esp_idf_svc::sys::*;
 use wlan_proto::Hal;
 
-const PIN_SCK: i32 = 18;
-const PIN_MISO: i32 = 19;
-const PIN_MOSI: i32 = 23;
-const PIN_CS: i32 = 5;
-const PIN_READY: i32 = 27;
+const PIN_SCK: i32 = 12;
+const PIN_MISO: i32 = 13;
+const PIN_MOSI: i32 = 11;
+const PIN_CS: i32 = 10;
+const PIN_READY: i32 = 9;
 const MAX_DMA: usize = 4000;
 
 pub struct EspHal {

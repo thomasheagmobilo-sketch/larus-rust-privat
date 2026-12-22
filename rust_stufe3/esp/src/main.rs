@@ -3,6 +3,8 @@ mod app;
 mod hal;
 mod http;
 mod netio;
+#[cfg(feature = "selftest")]
+mod selftest;
 mod wifi;
 
 use std::sync::{Arc, Mutex};
@@ -63,7 +65,7 @@ fn main() -> anyhow::Result<()> {
 
     let mk = |baud: u32| UartCfg::default().baudrate(Hertz(baud)).rx_fifo_size(larus_core::nmea::UART_RX_BUFFER_SIZE).tx_fifo_size(larus_core::nmea::BUFFER_SIZE);
     let uarts = vec![
-        UartDriver::new(p.uart0, p.pins.gpio1, p.pins.gpio21, Option::<esp_idf_svc::hal::gpio::AnyIOPin>::None, Option::<esp_idf_svc::hal::gpio::AnyIOPin>::None, &mk(115200))?,
+        UartDriver::new(p.uart0, p.pins.gpio43, p.pins.gpio44, Option::<esp_idf_svc::hal::gpio::AnyIOPin>::None, Option::<esp_idf_svc::hal::gpio::AnyIOPin>::None, &mk(115200))?,
         UartDriver::new(p.uart1, p.pins.gpio17, p.pins.gpio16, Option::<esp_idf_svc::hal::gpio::AnyIOPin>::None, Option::<esp_idf_svc::hal::gpio::AnyIOPin>::None, &mk(38400))?,
         UartDriver::new(p.uart2, p.pins.gpio4, p.pins.gpio15, Option::<esp_idf_svc::hal::gpio::AnyIOPin>::None, Option::<esp_idf_svc::hal::gpio::AnyIOPin>::None, &mk(38400))?,
     ];
@@ -78,6 +80,8 @@ fn main() -> anyhow::Result<()> {
     let mut cfg = WifiConfig::new();
     cfg.setup(&mut wp, ssid.as_bytes(), password.as_bytes());
 
+    #[cfg(feature = "selftest")]
+    let st_nvs = nvs.clone();
     let nmea_io = netio::NmeaEsp::new(uarts, nvs)?;
     let plat = app::AppPlat::new(cfg, wp, nmea_io, ssid.clone());
     let mut can = CanBridge::new();
@@ -87,6 +91,9 @@ fn main() -> anyhow::Result<()> {
     // App-Rollback: die neue Version gilt erst jetzt (WLAN, HTTP-Server, Bruecken stehen) als gut
     unsafe { esp_ota_mark_app_valid_cancel_rollback(); }
     log::info!("Larus Sensor ESP32 ready, SSID {}", ssid);
+    #[cfg(feature = "selftest")]
+    selftest::start(st_nvs)?;
+    let mut last_mode = None;
     let mut loops: u32 = 0;
 
     loop {
@@ -96,6 +103,8 @@ fn main() -> anyhow::Result<()> {
             let plat = &mut web.plat;
             if plat.wifi.flags.ap_joined.swap(false, std::sync::atomic::Ordering::SeqCst) { plat.cfg.on_ap_station_connected(&mut plat.wifi); }
             plat.cfg.tick(&mut plat.wifi);
+            let m = plat.cfg.mode();
+            if last_mode != Some(m) { log::info!("PROBE: WLAN-Modus {:?}", m); last_mode = Some(m); }
             if plat.cfg.mode() == Mode::Off && !plat.nmea.bluetooth_active() {
                 let now = plat.now();
                 let name = plat.ssid.clone();
