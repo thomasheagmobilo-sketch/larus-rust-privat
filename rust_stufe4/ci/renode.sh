@@ -89,6 +89,8 @@ gesamt|crash|haenger|stoerung)
     export EREIGNISSE="5:sysbus.usart3 WriteChar 0x55;$(rd 11 ZYKLEN_OHNE_MS $CY)$(rd 11 STATUS_OHNE_MS $ST)12:sensoren Ms5611Present true;$(rd 14 STATUS_MIT_MS $ST)14:sensoren PitotValid false;$(rd 14.2 STATUS_PITOT_200MS $ST)$(rd 15.8 STATUS_PITOT_AUS $ST)16:sensoren PitotValid true;$(rd 17 STATUS_PITOT_AN $ST)20:sensoren MtiPresent false;24:sensoren MtiPresent true;$(rd 29.5 STATUS_SPAET $ST)$(rd 29.8 VN_FIX $((C+20)))$(rd 29.8 VE_FIX $((C+24)))30:fixoff;$(rd 32 VN_KEIN_FIX $((C+20)))$(rd 32 VE_KEIN_FIX $((C+24)))$(rd 32 HOEHE_KEIN_FIX $((C+16)))33:fixon;40:sdio RemoveCard;43:sdio InsertCard"
   fi
   [ $1 = gesamt ] && { printf 'VORHER-LOG, darf nicht ueberschrieben werden\n' > $OUT/vorher.lrsx; mcopy -o -i $IMG $OUT/vorher.lrsx ::logger/$VORHER; }
+  # Der simulierte Empfaenger sendet erst 3 s nach dem Start; bis dahin laeuft die 250-ms-Frist zu Recht ab. Stand nach 1 s Flug festhalten.
+  [ $1 = gesamt ] && { ELF=$OUT/gesamt.elf; export EREIGNISSE="1:echo \"SYM GNSS_TIMEOUTS_VORLAUF\";1:sysbus ReadDoubleWord $(sym GNSS_TIMEOUTS)"; }
   ELF=$OUT/gesamt.elf; [ $1 = crash ] && ELF=$OUT/crashinject.elf; [ $1 = haenger ] && ELF=$OUT/hanginject.elf
   export NM_FILE=$OUT/$1.nm; arm-none-eabi-nm $ELF > $NM_FILE
   SYMS="CYCLES RESTARTS STACK_USED_MAX STACK_FREE_MIN SDLOG_BYTES SDLOG_ERRORS SDLOG_MAX_MS CAN_SENT CAN_DROPPED CAN_QUEUE_PEAK CAN_BUS_ERRORS NMEA_BUSY COMPASS_CALCULATIONS CFG_WRITES CFG_WRITE_ERRORS ARENA_PEAK LAST_CRASH_KIND GNSS_ERRORS GNSS_TIMEOUTS SDLOG_FILES SD_RETRIES"
@@ -146,7 +148,10 @@ machine LoadPlatformDescription @$SIM/gnss/gnss_ergaenzung.repl"
   c=$(val CYCLES $W); [ "${c:-0}" -ge $min ]; chk "Zyklen laufen (${c:-0}, mindestens $min)" $?
   grep -q '^GNSS_VERGLEICH OK' $OUT/$1.log; chk "GNSS-Werte im Speicher == eingespeiste Flugdaten" $?
   r=$(val RESTARTS $W); [ "${r:-0}" = 1 ]; chk "kein IMU-Ausfall (${r:-?} Anlauf)" $?
-  for z in CAN_BUS_ERRORS GNSS_ERRORS GNSS_TIMEOUTS CFG_WRITE_ERRORS SD_RETRIES; do k=$(val $z $W); [ "${k:-1}" = 0 ]; chk "$z = ${k:-?}" $?; done
+  for z in CAN_BUS_ERRORS GNSS_ERRORS CFG_WRITE_ERRORS SD_RETRIES; do k=$(val $z $W); [ "${k:-1}" = 0 ]; chk "$z = ${k:-?}" $?; done
+  # nur vor dem ersten Rahmen (hoechstens 3 s / 250 ms), danach keine einzige; nach einem Absturz zaehlt der Neustart von 0
+  k=$(val GNSS_TIMEOUTS $W); v=0; [ $1 = gesamt ] && v=$(val GNSS_TIMEOUTS_VORLAUF $W)
+  [ -n "$k" ] && [ "$k" = "$v" ] && [ "$v" -le 12 ]; chk "GNSS_TIMEOUTS nach dem ersten Rahmen: $(( ${k:-99} - ${v:-0} )) (vorher ${v:-?})" $?
   s=$(val SDLOG_BYTES $W); [ "${s:-0}" -gt 100000 ]; chk "Log waechst (${s:-0} Byte)" $?
   e=$(val SDLOG_ERRORS $W); [ "${e:-1}" = 0 ]; chk "keine Schreibfehler" $?
   k=$(val CAN_SENT $W); [ "${k:-0}" -gt 1000 ]; chk "CAN-Rahmen gesendet (${k:-0})" $?

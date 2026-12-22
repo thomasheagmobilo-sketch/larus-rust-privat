@@ -1,6 +1,7 @@
 #pragma once
 #include "Arduino.h"
 #include <deque>
+#include <vector>
 #include <errno.h>
 // Simulierte Sockets fuer can_bridge.cpp / uart_bridge.cpp
 struct Sock { std::deque<uint8_t> rx; bool peer_closed = false; bool conn = true; int send_mode = 0; size_t partial = 0; bool stopped = false; std::vector<uint8_t> txlog; };

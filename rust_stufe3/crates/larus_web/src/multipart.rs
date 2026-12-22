@@ -10,6 +10,9 @@ pub enum Event<'a> {
     End(usize),
 }
 
+/// groesster Block, den der Aufrufer von `feed` uebergeben sollte
+pub const READ_BLOCK: usize = 2048;
+
 #[derive(PartialEq, Eq)]
 enum St { Preamble, AfterDelim, Headers, Body, Done }
 
@@ -56,8 +59,12 @@ impl Multipart {
     pub fn new(boundary: &str) -> Multipart {
         let mut delim = b"\r\n--".to_vec();
         delim.extend_from_slice(boundary.as_bytes());
+        // Platz fuer einen Leseblock (2048) samt zurueckgehaltenem Rest vorab: sonst verdoppelt sich der Puffer mitten im Upload auf
+        // 4100 Byte; auf dem ESP32-S3 fehlte dafuer einmal der Speicher, und die Box startete neu.
+        let mut buf = Vec::with_capacity(READ_BLOCK + 2 * delim.len() + 2);
         // Der Strom beginnt ohne fuehrendes CRLF; wir setzen eins vor.
-        Multipart { delim, buf: b"\r\n".to_vec(), st: St::Preamble, is_file: false, total: 0, bad: false }
+        buf.extend_from_slice(b"\r\n");
+        Multipart { delim, buf, st: St::Preamble, is_file: false, total: 0, bad: false }
     }
 
     /// Daten einspeisen; `f` bekommt die Ereignisse in Reihenfolge.
@@ -151,6 +158,19 @@ mod tests {
             assert_eq!(total, Some(len));
             assert!(mp.finished() && !mp.bad);
         }
+    }
+    #[test]
+    fn puffer_waechst_beim_upload_nicht() {
+        let b = "----WebKitFormBoundary0123456789abcdef";
+        let mut body = format!("--{b}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"x.bin\"\r\n\r\n").into_bytes();
+        body.extend(vec![0x55u8; 50_000]);
+        body.extend(format!("\r\n--{b}--\r\n").into_bytes());
+        let mut mp = Multipart::new(b);
+        let vorher = mp.buf.capacity();
+        let mut n = 0;
+        for c in body.chunks(READ_BLOCK) { mp.feed(c, &mut |ev| if let Event::Data(d) = ev { n += d.len() }); }
+        assert!(mp.finished());
+        assert_eq!((n, mp.buf.capacity()), (50_000, vorher));
     }
     #[test]
     fn grenze() {

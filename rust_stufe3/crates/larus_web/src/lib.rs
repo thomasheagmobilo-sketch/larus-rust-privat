@@ -560,6 +560,12 @@ impl<H: Hal, P: Platform> Web<H, P> {
         }
     }
 
+    /// Der Abbruch ist dem Browser schon gemeldet: eine spaetere Anfrage ohne Datei bekommt "no file" statt des alten Ergebnisses.
+    /// (Im Original schickt der Arduino-WebServer nach einem Abbruch gar keine Antwort und meldet das alte Ergebnis bei der naechsten.)
+    pub fn upload_reported(&mut self, route: Route) {
+        match route { Route::Update => self.up.started = false, Route::UpdateEsp32 => self.esp.started = false, _ => {} }
+    }
+
     fn firmware_upload_complete<O: Out>(&mut self, req: &Request, out: &mut O) {
         let started = self.up.started;
         self.up.started = false;

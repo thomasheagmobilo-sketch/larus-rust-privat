@@ -88,9 +88,11 @@ jobs:
           SEKUNDEN: ${{ inputs.sekunden }}
         run: |
           export SIM=$GITHUB_WORKSPACE/sim_plattform RENODE=$RUNNER_TEMP/renode/renode SEK=${SEKUNDEN:-600}
+          # Speicherverlauf ins Protokoll: bricht der Runner ab, ist sonst nichts mehr zu sehen
+          ( while sleep 60; do echo "$(date +%T) frei $(free -m | awk 'NR==2{print $7}') MB, Platte $(df -m --output=avail . | tail -1) MB, $(ps -eo rss=,etimes=,comm= --sort=-rss | head -1)"; done ) & W=$!
           F=0
           for t in ${{ matrix.gruppe }}; do echo "== $t"; bash ci/renode.sh $t > out/ergebnis_$t.txt 2>&1 || F=1; cat out/ergebnis_$t.txt; done
-          exit $F
+          kill $W; exit $F
       - uses: actions/upload-artifact@v4
         if: always()
         with:

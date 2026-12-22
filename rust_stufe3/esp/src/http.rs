@@ -2,10 +2,10 @@
 use std::sync::{Arc, Mutex};
 use esp_idf_svc::http::server::{Configuration, EspHttpConnection, EspHttpServer, Request};
 use esp_idf_svc::http::Method as HM;
-use esp_idf_svc::io::{Read, Write};
+use esp_idf_svc::io::Write;
 use esp_idf_svc::handle::RawHandle;
 use esp_idf_svc::sys::{httpd_handle_t, httpd_req_t, httpd_req_to_sockfd, httpd_send, httpd_sess_trigger_close, lwip_shutdown};
-use larus_web::multipart::{boundary_of, Event, Multipart};
+use larus_web::multipart::{boundary_of, Event, Multipart, READ_BLOCK};
 use larus_web::{Method, Out, Request as Req, Route};
 use crate::App;
 
@@ -133,7 +133,7 @@ fn handle_one(app: &Arc<Mutex<App>>, mut req: Request<&mut EspHttpConnection>, h
 
     if route.has_upload() && boundary_of(&ctype).is_some() {
         let mut mp = Multipart::new(&boundary_of(&ctype).unwrap());
-        let mut buf = vec![0u8; 2048];
+        let mut buf = vec![0u8; READ_BLOCK];
         let mut got = 0usize;
         let mut started = false;
         loop {
@@ -141,7 +141,7 @@ fn handle_one(app: &Arc<Mutex<App>>, mut req: Request<&mut EspHttpConnection>, h
                 Ok(n) => n,
                 // Zeitueberschreitung oder Abbruch mitten im Upload: ein `Ok(())` ohne Antwort schickte "200" mit leerem Inhalt
                 Err(_) => {
-                    app.lock().unwrap().web.upload_abort(route);
+                    abort_upload(app, route);
                     return refuse(req, 408, "Request Timeout", b"upload aborted");
                 }
             };
@@ -162,7 +162,7 @@ fn handle_one(app: &Arc<Mutex<App>>, mut req: Request<&mut EspHttpConnection>, h
         // Verbindung vor dem letzten Trennstring beendet: nie als fertig behandeln (sonst "ok" fuer eine halbe Firmware
         // und beim ESP32-Update ein Neustart). Der Arduino-WebServer ruft hier UPLOAD_FILE_ABORTED auf.
         if !mp.finished() {
-            app.lock().unwrap().web.upload_abort(route);
+            abort_upload(app, route);
             return refuse(req, 400, "Bad Request", b"upload aborted");
         }
     } else if !route.has_upload() && len > 0 && len <= 4096 && ctype.starts_with("application/x-www-form-urlencoded") {
@@ -180,6 +180,12 @@ fn handle_one(app: &Arc<Mutex<App>>, mut req: Request<&mut EspHttpConnection>, h
     // Content-Length ist erfuellt; Schreibseite schliessen, damit das chunked-Ende von esp-idf-svc nicht dahinter landet
     if out.raw { sock.close(SHUT_WR); }
     Ok(())
+}
+
+fn abort_upload(app: &Arc<Mutex<App>>, route: Route) {
+    let mut g = app.lock().unwrap();
+    g.web.upload_abort(route);
+    g.web.upload_reported(route);
 }
 
 /// Anfrage nicht vollstaendig angekommen: Fehlerantwort, danach Verbindung zu (der Rest des Anfragekoerpers waere sonst
