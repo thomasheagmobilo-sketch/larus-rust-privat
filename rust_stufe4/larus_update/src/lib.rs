@@ -220,3 +220,7 @@ pub fn copy_image<F: CopyFlash>(f: &mut F) -> CopyResult {
 
 #[cfg(test)]
 mod tests;
+
+pub mod install;
+#[cfg(test)]
+mod tests_install;

@@ -72,11 +72,12 @@ pub fn start() -> Storage {
         s.pause(NO_CARD_MS);
         return s;
     }
+    let after_crash = crate::crash::unplanned_pending(); // vor card_ready: das schreibt und loescht den Bericht
     card_ready();
+    crate::update::from_card(after_crash);
     // Freiplatz jetzt zaehlen: ohne gueltiges FSINFO liest f_getfree die ganze FAT (Sekunden). Danach merkt FatFs sich den Wert,
     // und die Pruefung vor jeder neuen Log-Datei haelt die 100-Hz-Schleife nicht an.
     let _ = crate::link::has_room_for_logging();
-    // Platz fuer das Installieren eines Updates von der Karte (`read_software_update`, uSD_helpers.cpp): noch nicht gebaut
     if crate::config::read_ini_from_sd() { puts("ini angewendet\r\n"); }
     s
 }

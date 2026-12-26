@@ -6,7 +6,7 @@ mkdir -p out
 (
 echo "Variante;text;data;bss;Flash(text+data) Byte"
 for v in "live:" "gesamt:sd" "gesamt_usb:sd usb" "crashinject:sd crashinject" "hanginject:sd hanginject" "replay:replay" "cantest:cantest" "nmeatest:nmeatest" \
-         "cfgtest:cfgtest" "logtest:logtest" "crashtest:crashtest" "flashtest:flashtest" "sdtest:sdtest"; do
+         "cfgtest:cfgtest" "logtest:logtest" "crashtest:crashtest" "flashtest:flashtest" "sdtest:sdtest" "updatetest:updatetest"; do
   n=${v%%:*}; f=${v#*:}
   (cd fw4 && cargo build -j 4 --release ${f:+--features "$f"}) >&2
   cp fw4/target/thumbv7em-none-eabihf/release/fw4 out/$n.elf

@@ -16,9 +16,9 @@ pub struct InternalFlash;
 impl InternalFlash {
     fn unlock(&self) { if rd(CR) & (1 << 31) != 0 { wr(KEYR, 0x4567_0123); wr(KEYR, 0xCDEF_89AB); } }
     /// alte Fehlerbits loeschen: sonst meldet der naechste Zugriff einen Fehler von vorher (und PG startet nicht)
-    fn clear_errors(&self) { wr(SR, ERR_MASK | 1); }
+    pub fn clear_errors(&self) { wr(SR, ERR_MASK | 1); }
     /// wie FLASH_FlushCaches der HAL nach dem Loeschen: sonst liefert der Datencache noch den alten Sektorinhalt
-    fn flush_caches(&self) {
+    pub fn flush_caches(&self) {
         let acr = rd(FLASH_R);
         wr(FLASH_R, acr & !(3 << 9));
         wr(FLASH_R, (acr & !(3 << 9)) | (3 << 11));
@@ -50,6 +50,22 @@ impl InternalFlash {
         self.lock();
         r
     }
+    /// ein Wort der Zwischenablage; ausserhalb (Firmware, Einstellungen) nie
+    #[cfg(feature = "sd")]
+    pub fn program_staging(&mut self, offset: u32, value: u32) -> Result<(), FlashError> {
+        if offset & 3 != 0 || offset as usize >= larus_update::STAGING_SIZE { return Err(FlashError); }
+        self.program_at(larus_update::STAGING_ADDR + offset, value)
+    }
+    fn program_at(&mut self, address: u32, value: u32) -> Result<(), FlashError> {
+        self.unlock();
+        self.clear_errors();
+        wr(CR, (2 << 8) | 1);               // PSIZE = 32 Bit, PG
+        wr(address, value);
+        let r = self.wait();
+        wr(CR, rd(CR) & !1);
+        self.lock();
+        r
+    }
     fn wait(&self) -> Result<(), FlashError> {
         let mut n = 0u32;
         while rd(SR) & BSY != 0 { n += 1; if n & 0xFFFF == 0 { crate::hw::wdt_feed(); } if n > 50_000_000 { return Err(FlashError); } }
@@ -61,16 +77,7 @@ impl InternalFlash {
 
 impl Flash for InternalFlash {
     fn read(&self, word: usize) -> u32 { rd(BASE + 4 * word as u32) }
-    fn program(&mut self, word: usize, value: u32) -> Result<(), FlashError> {
-        self.unlock();
-        self.clear_errors();
-        wr(CR, (2 << 8) | 1);               // PSIZE = 32 Bit, PG
-        wr(BASE + 4 * word as u32, value);
-        let r = self.wait();
-        wr(CR, rd(CR) & !1);
-        self.lock();
-        r
-    }
+    fn program(&mut self, word: usize, value: u32) -> Result<(), FlashError> { self.program_at(BASE + 4 * word as u32, value) }
     fn erase_page(&mut self, page: usize) -> Result<(), FlashError> {
         self.erase_sector(if page == 0 { 10 } else { 11 })
     }

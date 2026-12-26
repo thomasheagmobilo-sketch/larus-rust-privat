@@ -156,3 +156,28 @@ int larus_getfree(unsigned long long *free_bytes, unsigned long long *total_byte
 /* nur abgemeldet aufrufen */
 int larus_link_mkfs(void *work, unsigned n) { return f_mkfs("", FM_ANY, 0, work, n); }
 int larus_link_mount(void) { FRESULT r = f_mount(&fs, "", 1); mounted = !r; return r; }
+
+/* ---- Firmware-Update beim Start (update.rs), Dateizugriffe ueber larus_link_* ---- */
+static DIR findd;
+/* 1 = gefunden, 0 = keine weitere, -1 = Fehler */
+int larus_update_find(int first, char *name, unsigned cap)
+{
+  static FILINFO fi;
+  FRESULT r = (FRESULT)mount_once(); if (r) return -1;
+  r = first ? f_findfirst(&findd, &fi, "", "????*.bin") : f_findnext(&findd, &fi);
+  if (r) return -1;
+  if (!fi.fname[0]) return 0;
+  { unsigned n = 0; while (fi.fname[n]) n++; if (n >= cap) return -1; memcpy(name, fi.fname, n + 1); }
+  return 1;
+}
+void larus_update_find_end(void) { f_closedir(&findd); }
+/* set_image_aside */
+void larus_update_aside(const char *name)
+{
+  static char bad[_MAX_LFN + 5];
+  unsigned n = 0; while (name[n]) n++;
+  if (n + 5 > sizeof bad) return;
+  memcpy(bad, name, n); memcpy(bad + n, ".bad", 5);
+  (void)f_unlink(bad);
+  (void)f_rename(name, bad);
+}

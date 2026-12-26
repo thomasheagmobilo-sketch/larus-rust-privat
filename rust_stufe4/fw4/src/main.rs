@@ -20,6 +20,8 @@ mod link;
 #[cfg(feature = "usb")]
 mod usb;
 mod crash;
+#[cfg(not(feature = "replay"))]
+mod update;
 mod flash;
 mod config;
 mod gnss;
@@ -70,6 +72,8 @@ fn main() -> ! {
     hw::gpio_clock_all();
     hw::debug_init();
     hw::puts("LARUS-RS fw4 start\r\n");
+    #[cfg(feature = "updatetest")]
+    hw::puts("NEUE VERSION\r\n");
 
     comm::stack_paint();
     #[cfg(feature = "cantest")]
@@ -82,6 +86,8 @@ fn main() -> ! {
     { sdlog::selftest(); loop { cortex_m::asm::wfi(); } }
     #[cfg(feature = "sdtest")]
     { sd::selftest(); loop { cortex_m::asm::wfi(); } }
+    #[cfg(not(feature = "replay"))]
+    update::at_start();
     crash::check_previous();
     #[cfg(feature = "crashtest")]
     crash::demo();

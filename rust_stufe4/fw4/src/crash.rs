@@ -90,6 +90,9 @@ pub fn pending_for_writing() -> Option<CrashDump> {
 }
 #[cfg(feature = "sd")]
 pub fn written() { clear(); }
+/// `crash_report_pending_unplanned`: Absturz, kein gewollter Neustart (kind 5)
+#[cfg(feature = "sd")]
+pub fn unplanned_pending() -> bool { pending().is_some_and(|d| d.kind != 5) }
 pub const fn blank() -> CrashDump { CrashDump { magic: 0, kind: 0, regs: [0; 8], sp: 0, cfsr: 0, hfsr: 0, mmfar: 0, bfar: 0, ms: 0, info: 0, ipsr: 0, attempts: 0, date: [0; 8], file: [0; FILE_LEN], check: 0 } }
 fn ipsr() -> u32 { let v: u32; unsafe { core::arch::asm!("mrs {}, IPSR", out(reg) v, options(nomem, nostack)); } v }
 

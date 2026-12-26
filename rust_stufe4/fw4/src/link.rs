@@ -290,10 +290,8 @@ impl System for Firmware {
     fn flags(&mut self) -> &mut Flags { unsafe { &mut FLAGS } }
     fn status_info(&mut self) -> StatusInfo<'_> {
         let b = unsafe { &(*(&raw const comm::coordinates)).0 };
-        let number = |s: &str| s.parse::<u32>().unwrap_or(0);
         StatusInfo {
-            sw_version: (number(env!("CARGO_PKG_VERSION_MAJOR")) << 24) | (number(env!("CARGO_PKG_VERSION_MINOR")) << 16)
-                | (number(env!("CARGO_PKG_VERSION_PATCH")) << 8),
+            sw_version: crate::update::SW_VERSION,
             git_tag: sdlog::FW_STRING.as_bytes(),
             gnss: [b[36], b[37], b[38], b[39], b[40], b[41]],
         }

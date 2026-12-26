@@ -1,5 +1,6 @@
 #!/bin/bash
-# Renode-Laeufe fuer fw4. Aufruf aus rust_stufe4: SIM=<larus-sim-privat> RENODE=<renode> ci/renode.sh can|nmea|cfg|flash|log|gesamt|crash|haenger|stoerung|zyklus
+# Renode-Laeufe fuer fw4. Aufruf aus rust_stufe4: SIM=<larus-sim-privat> RENODE=<renode> ci/renode.sh can|nmea|cfg|flash|log|update|gesamt|crash|haenger|stoerung|zyklus
+# Langsamer Rechner: LIMIT=<Sekunden je Renode-Lauf>
 # Plattform-Modelle (Sensoren, SD, GNSS) kommen aus larus-sim-privat (vorher dort ci/pfade.sh).
 # Laeuft in einer frischen Arbeitskopie (CI): out/ ist leer.
 set -u
@@ -66,6 +67,29 @@ cfg)
 flash)
   ELF=$OUT/flashtest.elf; run flash ${FLASHZEIT:-60}
   cat $OUT/flash.txt; grep -q "FLASHTEST OK" $OUT/flash.txt; chk "Flash: Zwischenablage, altes Format, Schreiben, Seitenwechsel, Neustart" $? ;;
+update)
+  # ganzer Weg: neueres Image auf der Karte -> Zwischenablage -> Neustart -> Kopierroutine aus scripts/ des Originals -> neue Version;
+  # daneben eine beschaedigte Datei mit hoeherer Version: die darf nur beiseite gelegt werden (eigener Lauf)
+  cargo build -j 4 --release -q -p host --bin pack_image
+  C=${COPY_ELF:-$R4/../ref/sw_stm32/scripts/copy_stm32f407_1m-806.elf}
+  target/release/pack_image $C $OUT/updatetest.elf 200.0.0.0 $OUT/upd_neu.bin; chk "Image gebaut" $?
+  target/release/pack_image $C $OUT/updatetest.elf 201.0.0.0 $OUT/upd_kaputt.bin; printf X | dd of=$OUT/upd_kaputt.bin bs=1 seek=70000 conv=notrunc 2>/dev/null
+  ELF=$OUT/gesamt.elf
+  IMG=$OUT/sdupd.img; sdcard $IMG; mcopy -o -i $IMG $OUT/upd_neu.bin ::upd_neu.bin
+  EXTRA="$(sdcmds $IMG)
+include @$SIM/reset/reset.resc"; run update 12
+  cat $OUT/update.txt; T=$OUT/update.txt
+  [ "$(grep -c "Update bereit" $T)" = 1 ] && [ "$(grep -c "Update: Kopierroutine" $T)" = 1 ]; chk "einmal bereitgelegt, einmal kopiert" $?
+  [ "$(grep -c "fw4 start" $T)" = 3 ] && [ "$(grep -c "NEUE VERSION" $T)" = 1 ]; chk "danach laeuft die neue Version ohne weiteren Neustart" $?
+  mdir -b -i $IMG :: > $OUT/update.dir; cat $OUT/update.dir
+  ! grep -qi upd_neu $OUT/update.dir; chk "installiertes Image von der Karte entfernt" $?
+  grep -qi "\.REBOOT" $OUT/update.dir; chk "REBOOT-Bericht auf der Karte" $?
+  IMG=$OUT/sdupk.img; sdcard $IMG; mcopy -o -i $IMG $OUT/upd_kaputt.bin ::upd_kaputt.bin
+  EXTRA="$(sdcmds $IMG)
+include @$SIM/reset/reset.resc"; run update_kaputt 8
+  T=$OUT/update_kaputt.txt; cat $T
+  [ "$(grep -c "fw4 start" $T)" = 1 ] && ! grep -q "Update" $T; chk "beschaedigtes Image: kein Neustart, alte Version laeuft" $?
+  mdir -b -i $IMG :: | grep -qi "upd_kaputt.bin.bad"; chk "beschaedigtes Image beiseite gelegt" $? ;;
 log)
   S=$R4/../ref/sw_stm32; B=$R4/ref/build; mkdir -p $B
   g++ -std=gnu++14 -O1 -w -I$S/lib/tests/stubs -I$S/lib/Persistent_Data -I$S/lib/Generic_Algorithms -I$S/lib/NAV_Algorithms ref/log_ref.cpp $S/lib/Persistent_Data/flexible_log_file.cpp $S/lib/Persistent_Data/CRC16_table.cpp -o $B/log_ref
@@ -110,7 +134,7 @@ sysbus Unregister sysbus.usart3
 machine LoadPlatformDescription @$SIM/gnss/gnss_ergaenzung.repl"
   # haenger: reset.resc bringt das Boot-Alias (Flash ab Adresse 0); ohne es setzt Renodes IWDG-Reset die CPU auf PC=0 ins Leere
   RUN="python \"import sys; sys.path.insert(0,'$R4/sim'); import gnss_check; gnss_check.lauf(monitor, '$SIM/gnss/fluege/synthetisch.csv', ${FLUG:-60}, 3.0)\""
-  LIMIT=1500; run $1 0
+  LIMIT=${LIMIT:-1500}; run $1 0
   head -30 $OUT/$1.txt
   # Renode gibt Werte hexadezimal aus
   grep -v '^EREIGNIS' $OUT/$1.log | awk '/^SYM /{n=$2; getline; print n" "$1}' | while read n v; do echo "$n=$((v))"; done | tee $OUT/$1.werte
