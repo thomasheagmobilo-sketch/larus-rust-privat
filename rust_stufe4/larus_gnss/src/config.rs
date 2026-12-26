@@ -43,6 +43,8 @@ pub const BUFFER_LEN: usize = PVT_FRAME + RELPOS_FRAME;
 pub const BAUD: u32 = 115_200; // GNSS_driver.cpp:82, D_GNSS_driver.cpp:72
 pub const CONFIG_DELAY_MS: u32 = 10; // GNSS_driver.cpp:155
 pub const ARM_RETRY_MS: u32 = 10; // GNSS_driver.cpp:178, D_GNSS_driver.cpp:128
+/// nicht im Original: laenger als der halbe groesste Datensatz (86 Byte = 7,5 ms), kuerzer als die Sendepause
+pub const RESYNC_PAUSE_MS: u32 = 10;
 pub const SECOND_PAUSE_MS: u32 = 150; // D_GNSS_driver.cpp:154
 pub const HEADING_TIMEOUT_MS: u32 = 1000; // D_GNSS_driver.cpp:100
 

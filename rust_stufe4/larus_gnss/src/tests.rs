@@ -275,8 +275,10 @@ fn primary_data_errors() {
         d.handle(Event::Half, 1, &b, &mut c);
         let mut want = vec![Action::Abort];
         want.extend(extra);
-        want.push(Action::Arm(100));
         assert_eq!(d.handle(Event::Full, 2, &b, &mut c).to_vec(), want);
+        // erst nach der Ruhepause wieder scharf
+        assert_eq!(d.handle(Event::Tick, 11, &b, &mut c).to_vec(), []);
+        assert_eq!(d.handle(Event::Tick, 12, &b, &mut c).to_vec(), [Action::Arm(100)]);
     }
 }
 
@@ -377,4 +379,58 @@ fn stall_second_receiver_lost() {
     let (.., state) = stall(Receiver::F9pF9h, 100000..100001, D_GNSS_AVAILABLE, true);
     assert_eq!(state, GNSS_AVAILABLE);
     assert_eq!(stall(Receiver::F9pF9p, 100000..100001, 0, false).3, GNSS_AVAILABLE | D_GNSS_AVAILABLE);
+}
+
+/// Empfaenger mit 10 Hz an einer nachgebildeten UART (87 us je Byte) samt DMA; vor dem dritten Datensatz kommen `stray` Stoerbytes.
+/// Der Treiber wird sofort im Interrupt bedient. Ergebnis: (fehlerhafte Datensaetze, gute unter den letzten 5)
+fn stream(r: Receiver, record: &[u8], stray: usize) -> (u32, u32) {
+    let mut d = PrimaryDriver::new(r);
+    let mut c: Coordinates = [0; 72];
+    let mut buffer = [0u8; config::BUFFER_LEN];
+    let (mut pos, mut len) = (0usize, 0usize);   // len 0 = DMA aus
+    let (mut errors, mut good) = (0, 0);
+    let mut line: Vec<(u32, u8)> = Vec::new();   // (Zeit in us, Byte)
+    for n in 0..20u32 {
+        let start = 100_000 * (n + 1);
+        if n == 2 { for i in 0..stray { line.push((start - 87 * (stray - i) as u32, 0x55)); } }
+        for (i, &b) in record.iter().enumerate() { line.push((start + 87 * i as u32, b)); }
+    }
+    let mut next = 0;
+    let mut step = |e: Event, now_us: u32, buffer: &[u8], pos: &mut usize, len: &mut usize| {
+        for a in d.handle(e, now_us / 1000, buffer, &mut c).iter() {
+            match *a {
+                Action::Arm(n) => { *pos = 0; *len = n; }
+                Action::Abort => *len = 0,
+                Action::DataReady => if now_us > 1_550_000 { good += 1; },
+                Action::Log(l) if l & 0xffff == 0x0306 => errors += 1,
+                _ => {}
+            }
+        }
+    };
+    step(Event::Start, 0, &buffer, &mut pos, &mut len);
+    for us in 1..2_100_000u32 {
+        if us % 1000 == 0 { step(Event::Tick, us, &buffer, &mut pos, &mut len); }
+        while next < line.len() && line[next].0 == us {
+            if len != 0 && pos < len {
+                buffer[pos] = line[next].1; pos += 1;
+                if pos == len / 2 { step(Event::Half, us, &buffer, &mut pos, &mut len); }
+                else if pos == len { step(Event::Full, us, &buffer, &mut pos, &mut len); }
+            }
+            next += 1;
+        }
+    }
+    (errors, good)
+}
+/// Stoerbytes vor einem Datensatz duerfen den Empfang nicht auf Dauer verschieben
+#[test]
+fn stray_bytes_do_not_shift_forever() {
+    let cases = [(Receiver::M9n, pvt(E::Ok)), (Receiver::F9pF9h, pvt(E::Ok)),
+                 (Receiver::F9pF9p, cat(pvt(E::Ok), rel(0x137, 100))), (Receiver::X20d, cat(pvt(E::Ok), dah(0x137, 100)))];
+    for (r, record) in cases {
+        assert_eq!(stream(r, &record, 0), (0, 5), "{r:?} ohne Stoerung");
+        for stray in 1..=record.len() + 3 {
+            let (errors, good) = stream(r, &record, stray);
+            assert!(errors <= 2 && good == 5, "{r:?}, {stray} Stoerbytes: {errors} Fehler, {good} von 5 gut");
+        }
+    }
 }

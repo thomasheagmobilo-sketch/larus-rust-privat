@@ -121,7 +121,10 @@ impl PrimaryDriver {
                 if let Some(e) = d.log_event { a.push(Action::Log(e)); }
                 if d.result.is_error() { a.push(Action::Log(debug_event(DATA_ERROR, d.result as u32))); }
                 if parse::pvt_data_updated(d.result, self.receiver, buffer) { a.push(Action::DataReady); }
-                self.link.arm(now_ms, &mut a);
+                // Abweichung vom Original (schaltet sofort wieder scharf): nach einem kaputten Datensatz erst die Leitung ruhig werden
+                // lassen. Sonst faengt der neue DMA-Auftrag den Rest des verschobenen Datensatzes ein, und bei 10 Hz laeuft keine
+                // Frist ab: ein einziges Stoerbyte verschiebt den Empfang fuer immer.
+                if d.result.is_error() { self.link.go(State::Pause(config::RESYNC_PAUSE_MS), now_ms); } else { self.link.arm(now_ms, &mut a); }
             }
         }
         a
