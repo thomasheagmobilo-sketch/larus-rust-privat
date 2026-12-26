@@ -187,6 +187,7 @@ zyklus)
   # eine abgelaufene Frist sieht sonst nur wie "zu wenige Zyklen" aus
   chk "C++-Aufzeichnung in der Frist (Ausgang $rc, ${SECONDS} s)" $rc
   cp laeufe/cpprec.log $OUT/; ls -l $OUT/cpp.rec
+  sed -n 's/^REPLAY zyklen/::notice title=Aufzeichnung::&/p' $OUT/cpprec.log   # als Anmerkung des Laufs auch ohne Anmeldung lesbar
   cd $R4
   ELF=$OUT/replay.elf; export NM_FILE=$OUT/replay.nm; arm-none-eabi-nm $ELF > $NM_FILE
   export REPLAY_MODE=play REPLAY_FILE=$OUT/cpp.rec UART_DIR=rs

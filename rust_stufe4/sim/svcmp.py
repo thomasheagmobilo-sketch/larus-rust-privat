@@ -21,14 +21,14 @@ print("Datensaetze A: I=%d C=%d V=%d S=%d   B: I=%d C=%d V=%d S=%d"%(len(A[0]),l
 n=min(len(A[1]),len(B[1]))
 ein=sum(1 for k in range(n) if A[1][k]==B[1][k]); ns=min(len(A[3]),len(B[3])); sys_ok=sum(1 for k in range(ns) if A[3][k]==B[3][k])
 print("Eingaben gleich (Init %s, Zyklen: %d von %d, system_state-Arg %d von %d)"%(A[0][:1]==B[0][:1], sum(1 for k in range(n) if A[1][k]==B[1][k]), n, sum(1 for k in range(min(len(A[3]),len(B[3]))) if A[3][k]==B[3][k]), min(len(A[3]),len(B[3]))))
-bad=collections.Counter(); mx=collections.defaultdict(float); first={}
+bad=collections.Counter(); mx=collections.defaultdict(float); first={}; wo=collections.defaultdict(list)
 nv=min(len(A[2]),len(B[2]))
 cyc_diff=0
 for k in range(nv):
     fa=struct.unpack('<34f',A[2][k]); fb=struct.unpack('<34f',B[2][k]); d=False
     for j in range(34):
         if A[2][k][4*j:4*j+4]!=B[2][k][4*j:4*j+4] and not (fa[j]!=fa[j] and fb[j]!=fb[j]):
-            bad[j]+=1; d=True; mx[j]=max(mx[j],abs(fa[j]-fb[j]) if fa[j]==fa[j] and fb[j]==fb[j] else float('nan')); first.setdefault(j,k)
+            bad[j]+=1; d=True; mx[j]=max(mx[j],abs(fa[j]-fb[j]) if fa[j]==fa[j] and fb[j]==fb[j] else float('nan')); first.setdefault(j,k); wo[j].append(k)
     cyc_diff+=d
 print("Zyklen mit Abweichung in der Ausgabe: %d von %d"%(cyc_diff,nv))
 for j in range(34):
@@ -39,7 +39,7 @@ if soll is not None:
     f=[]
     if nv<soll or n<soll or ns<soll: f.append("nur %d/%d/%d Zyklen verglichen, erwartet %d"%(nv,n,ns,soll))
     if A[0][:1]!=B[0][:1] or not A[0] or ein!=n or sys_ok!=ns: f.append("Eingaben ungleich")
-    andere=[NAMES[j] for j in bad if not (NAMES[j]=="q0" and bad[j]==1 and first[j]==0)]
+    andere=["%s (%d Zyklen ab %s, max %.3g)"%(NAMES[j],bad[j],wo[j][:5],mx[j]) for j in bad if not (NAMES[j]=="q0" and bad[j]==1 and first[j]==0)]
     if andere: f.append("Abweichungen in "+", ".join(andere))
     if "--kreisflug" in sys.argv and kreis<1000: f.append("kein Kreisflug im verglichenen Abschnitt")
     print("SVCMP OK" if not f else "SVCMP FEHLER: "+"; ".join(f))

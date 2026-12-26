@@ -69,6 +69,11 @@ Druckhöhe in 2 Zyklen bis 0,05 m. Lage, Kurs und Beschleunigungen bitgleich. Ur
 Die Punkte sind am Quellcode hergeleitet und im Prüfaufbau behoben. **Der Beweis steht aus**, bis ein neuer Lauf 600 s ohne Abweichung zeigt.
 Bis dahin ist die Dichtemessung nur in den Einzeltests der Stufe 0 gegen C++ verglichen, nicht in der Firmware.
 
+Lauf 51952088618 (alle drei Korrekturen, 14:24 bis 15:15): 60111 Zyklen ohne Absturz verglichen, Luftdichte, TAS, Wind und Vario bitgleich.
+Rot blieb er wegen der Druckhöhe in 2 Zyklen. Wahrscheinliche Ursache: der Aufrufer lädt den Druck vor dem Sprung nach `on_new_pressure_data`,
+aufgezeichnet wurde er erst am Eingang; dazwischen kann die Druckaufgabe laufen. Jetzt werden die tatsächlich übergebenen Werte
+aufgezeichnet und die Fälle mit Zyklusnummer gezählt (`argument_aelter`). Bestätigung durch den nächsten Lauf steht aus.
+
 Außerdem war der Nachtlauf vom 23. bis 26.12. rot: ein Mutant war kein gültiges Rust (`as usize <`). Behoben in `dbcaffe`, Nachtlauf steht aus.
 
 ## Offen
