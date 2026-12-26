@@ -23,6 +23,12 @@ pub const GPIOC: u32 = 0x4002_0800;
 pub const GPIOD: u32 = 0x4002_0C00;
 pub const USART6: u32 = 0x4001_1400;
 
+/// `UNIQUE_ID` (MPU_initialization.cpp): XOR der drei Worte vorneweg
+pub fn unique_id() -> [u32; 4] {
+    let w = [rd(0x1FFF_7A10), rd(0x1FFF_7A14), rd(0x1FFF_7A18)];
+    [w[0] ^ w[1] ^ w[2], w[0], w[1], w[2]]
+}
+
 static MS: AtomicU32 = AtomicU32::new(0);
 pub fn millis() -> u32 { MS.load(Ordering::Relaxed) }
 

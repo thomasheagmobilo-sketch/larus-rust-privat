@@ -65,12 +65,14 @@ pub extern "C" fn USART6() {
 }
 fn receive() -> Option<u8> { cortex_m::interrupt::free(|_| unsafe { RX.receive() }) }
 
-fn sending() -> bool { rd(STREAM) & 1 != 0 }
+/// EN, solange TCIF7 (HISR Bit 27) fehlt: Renode loescht EN am Ende nicht
+fn sending() -> bool { rd(STREAM) & 1 != 0 && rd(DMA2 + 4) & (1 << 27) == 0 }
 fn send(data: &[u8]) {
     if data.is_empty() || data.len() > OUT_SIZE { return; }
     if sending() { unsafe { BT_BUSY += 1; } return; }
     unsafe { OUT[..data.len()].copy_from_slice(data); }
     cortex_m::asm::dsb();
+    modify(STREAM, 1, 0);
     wr(HIFCR, FLAGS);
     wr(STREAM + 0x08, U6 + 4);                                  // PAR
     wr(STREAM + 0x0C, (&raw const OUT) as u32);                     // M0AR

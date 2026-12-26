@@ -128,7 +128,7 @@ static mut SECOND: u32 = 0;
 
 /// CAN_heartbeat: einmal je Sekunde Lebenszeichen von Sensor und GNSS sowie die Firmware-Kennung
 fn heartbeat() {
-    let uid = rd(0x1FFF_7A10).to_le_bytes();
+    let uid = crate::hw::unique_id()[0].to_le_bytes();
     let mut d = [2, 0, 0, 0, uid[0], uid[1], uid[2], uid[3]];
     enqueue(0x520, 8, &d);
     d[0] = 3;

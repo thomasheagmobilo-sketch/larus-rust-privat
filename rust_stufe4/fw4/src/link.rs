@@ -10,7 +10,7 @@ use crate::{can_out, cmd, comm, sd, sdlog};
 use core::sync::atomic::{AtomicU8, Ordering};
 use cortex_m::peripheral::NVIC;
 use larus_link::protocol::{self, ft, HEADER_LEN, MAX_PAYLOAD};
-use larus_link::{CanBus, Card, DirEntry, Env, Flags, FsError, Handler, Microphone, Mode, Outcome, StatusInfo, System};
+use larus_link::{CanBus, Card, DirEntry, Env, Flags, FsError, Handler, MicRecord, Microphone, Mode, Outcome, StatusInfo, System};
 use stm32_metapac::Interrupt;
 
 const SPI2: u32 = 0x4000_3800;
@@ -296,8 +296,11 @@ impl System for Firmware {
             gnss: [b[36], b[37], b[38], b[39], b[40], b[41]],
         }
     }
-    /// kein Mikrofon in fw4: `MICROPHONE_NOT_BUILT` (0), kein Datensatz
-    fn microphone(&mut self) -> Microphone { Microphone::default() }
+    fn microphone(&mut self) -> Microphone {
+        let latest = crate::mic::latest().map(|r| MicRecord { record_count: r.record_count, enl: r.enl, status: r.status,
+            enl_band_dbfs: r.enl_band_dbfs, broadband_dbfs: r.broadband_dbfs, peak_dbfs: r.peak_dbfs, band_dbfs: r.band_dbfs });
+        Microphone { state: crate::mic::state(), latest }
+    }
     fn prepare_firmware_reboot(&mut self) {
         sdlog::write_reboot_report("firmware update via WLAN");
         crate::update::allow_retry();

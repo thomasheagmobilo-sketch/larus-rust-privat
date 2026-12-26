@@ -36,6 +36,13 @@ name = "larus_link"
 version = "0.1.0"
 
 [[package]]
+name = "larus_mic"
+version = "0.1.0"
+dependencies = [
+ "libm",
+]
+
+[[package]]
 name = "larus_update"
 version = "0.1.0"
 

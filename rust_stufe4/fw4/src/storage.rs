@@ -12,7 +12,6 @@ use crate::sd::{self, Init};
 use crate::sdlog::{self, LogFile};
 use larus_algo::persistent::append_record;
 
-const UID: u32 = 0x1FFF_7A10;
 
 #[no_mangle] pub static mut SDLOG_BYTES: u32 = 0;
 #[no_mangle] pub static mut SDLOG_ERRORS: u32 = 0;
@@ -24,6 +23,8 @@ extern "C" {
     fn larus_mkdir(name: *const u8) -> i32;
     fn larus_exists(name: *const u8) -> i32;
     fn larus_unmount();
+    fn larus_link_stat(name: *const u8, is_dir: *mut u8) -> i32;
+    fn larus_file_put(name: *const u8, p: *const u8, n: u32) -> i32;
 }
 
 /// f_sync-Abstand in ms. C++: U_SD_WRITE_TO_SYNC_FACTOR, "f_sync about every 6s: lost at most that much on power off".
@@ -82,11 +83,11 @@ pub fn start() -> Storage {
     if crate::config::read_ini_from_sd() { puts("ini angewendet\r\n"); }
     s
 }
-fn uid() -> [u32; 4] { [rd(UID), rd(UID + 4), rd(UID + 8), 0] }
+use crate::hw::unique_id as uid;
 /// Karte ist (wieder) da: ausstehenden Absturzbericht schreiben, Ordner anlegen
 fn card_ready() {
     if let Some(d) = crate::crash::pending_for_writing() {
-        let rc = sdlog::write_crash_report(&d, crate::crash::Snapshot::load().filter(|_| d.kind != 4).as_ref(), rd(UID));
+        let rc = sdlog::write_crash_report(&d, crate::crash::Snapshot::load().filter(|_| d.kind != 4).as_ref(), uid()[0]);
         // erst loeschen, wenn die Datei auf der Karte steht
         if rc == 0 { crate::crash::written(); }
         puts("CRASHDUMP geschrieben rc="); put_u32(rc as u32); puts("\r\n");
@@ -94,6 +95,9 @@ fn card_ready() {
     unsafe {
         FLAGS.logger_directory_created = larus_mkdir(b"logger\0".as_ptr()) == 0;
         FLAGS.logging_stopped_sd_full = false;   // vielleicht eine andere Karte
+        // "sensor.readings" (nur eine Datei): statt NMEA die Sensorwerte im Klartext (uSD_handler.cpp)
+        let mut is_dir = 0u8;
+        crate::nmea_out::DUMP_REQUESTED = larus_link_stat(b"sensor.readings\0".as_ptr(), &mut is_dir) == 0 && is_dir == 0;
         MOUNTED = true;
     }
 }
@@ -143,6 +147,7 @@ impl Storage {
         self.full_since = None;
         let b = unsafe { &(*(&raw const comm::coordinates)).0 };
         let t = sdlog::unix_time(b[36], b[37], b[38], b[39], b[40], b[41]);
+        eeprom_dump(t);   // wie uSD_handler.cpp: vor dem Log, ein Fehlschlag haelt das Log nicht auf
         let mut name = [0u8; 40];
         name[..7].copy_from_slice(b"logger/");
         let mut base = [0u8; 40];
@@ -217,6 +222,42 @@ impl Storage {
     }
 }
 
+/// `write_EEPROM_dump`: eeprom/<Zeit>.EEPROM, nur wenn es den Ordner eeprom gibt (im Original scheitert sonst das Oeffnen).
+/// Der Text steht vor dem ersten Kartenzugriff in einem festen Puffer: der Messzyklus darf die Arena dabei zuruecksetzen.
+fn eeprom_dump(time: u32) {
+    use crate::config::*;
+    use crate::nmea_out::dump_text::*;
+    let mut is_dir = 0u8;
+    if unsafe { larus_link_stat(b"eeprom\0".as_ptr(), &mut is_dir) } != 0 || is_dir == 0 { return; }
+    let mut base = [0u8; 40];
+    let len = sdlog::format_time(&mut base, time, "");
+    let mut name = [0u8; 40];
+    name[..7].copy_from_slice(b"eeprom/");
+    name[7..7 + len].copy_from_slice(&base[..len]);
+    let end = 7 + len;
+    let params: [EepromParam; PARAMS.len()] = core::array::from_fn(|i| {
+        let p = &PARAMS[i];
+        EepromParam { name: p.name, angle: p.angle, date: p.id == 34, value: read(p.id) }
+    });
+    let contents = EepromContents {
+        path: &name[..end], firmware_digest: crate::update::digest(), firmware: sdlog::FW_STRING,
+        uid: uid(), params: &params,
+        mag: read_block(MAG_SENSOR_XFER_MATRIX), ext_mag: read_block(EXT_MAG_SENSOR_XFER_MATRIX),
+        acc: read_block(ACCELEROMETER_CALIBRATION), option_bytes: rd(0x1FFF_C000) as u16,
+    };
+    let mut buf = [0u8; EEPROM_TEXT_MAX];
+    let n = {
+        let mut v = Vec::with_capacity(EEPROM_TEXT_MAX);
+        eeprom_text(&contents, &mut v);
+        let n = v.len().min(buf.len());
+        buf[..n].copy_from_slice(&v[..n]);
+        n
+    };
+    crate::nmea_out::reset();
+    name[end..end + 8].copy_from_slice(b".EEPROM\0");
+    if unsafe { larus_file_put(name.as_ptr(), buf.as_ptr(), n as u32) } != 0 { puts("EEPROM-Auszug: Fehler\r\n"); }
+}
+
 // ---- Zwischenspeicher zwischen Messzyklus und Karte (C++: Doppelpuffer in flexible_log_file_implementation.cpp) ----
 /// Worte; bei rund 2000 Worten je Sekunde reicht er fuer 2 s
 const RING: usize = 4096;
@@ -259,6 +300,8 @@ fn drain(f: &mut LogFile) -> bool {
 
 /// aus dem Messzyklus nach dem Organizer (communicator.cpp "write log file"); `new_gnss`: in diesem Zyklus kamen neue GNSS-Daten
 pub fn record(new_gnss: bool) {
+    // MICROPHONE_DATA: auch ohne Log-Datei leeren, alte Saetze duerfen nicht in der naechsten landen
+    let mic = crate::mic::take();
     if !unsafe { RECORDING } { return; }
     let rec = unsafe { &mut REC };
     let state = unsafe { comm::system_state };
@@ -290,5 +333,11 @@ pub fn record(new_gnss: bool) {
         rec.events = rec.events.wrapping_add(1);
     }
     push(&v);
+    // nach allen anderen Saetzen des Zyklus, wie in communicator.cpp
+    for r in mic.into_iter().flatten() {
+        v.clear();
+        append_record(larus_mic::MICROPHONE_DATA, &r.words(), &mut v);
+        push(&v);
+    }
     crate::nmea_out::reset();
 }

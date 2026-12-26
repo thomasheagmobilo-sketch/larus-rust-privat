@@ -1,0 +1,3 @@
+dump_ref.txt -text
+dump_faelle.txt text eol=lf
+build_dump.sh text eol=lf

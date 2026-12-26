@@ -1,0 +1,387 @@
+== F1
+Sensor ID: 093b6279 Firmware: fw4-0.9.0
+Acc m/s^2 0.12 -0.34 -9.79 9.80
+Gyro deg/s  0.7 -0.3 11.5 
+Magn.Ind.Sens 0.45 0.02 0.89 1.00
+P_pitot / Pa 612.50
+Pabs / hPa 0.00
+Pabs noise RMS / Pa 0.00
+Sensor Temp = 23.47
+U_batt = 12.32
+Sats: 11 Speed-Accuracy = 0.35m/s, GNSS time: 14:07:03
+Induction NED: 0.48 0.01 0.88  Strength = 1.00
+AHRS-Heading = 70.7 Inclination = 59.6 MagAnomaly = 1.23%
+No D-GNSS-fix
+== F2
+Sensor ID: 093b6279 Firmware: fw4-0.9.0
+Acc m/s^2 0.12 -0.34 -9.79 9.80
+Gyro deg/s  0.7 -0.3 11.5 
+Magn.Ind.Sens 0.45 0.02 0.89 1.00
+P_pitot / Pa 612.50
+Pabs / hPa 950.12
+Pabs noise RMS / Pa 3.22
+Sensor Temp = 23.47
+U_batt = 12.80
+Sats: 11 Speed-Accuracy = 0.35m/s, GNSS time: 14:07:03
+Induction NED: 0.48 0.01 0.88  Strength = 1.00
+AHRS-Heading = 71.0 Inclination = 62.0 MagAnomaly = 1.23%
+D-GNSS: BaseLength: 0.92m  SlaveDown = -0.03m D-GNSS-Heading= 172.5
+== F3
+Sensor ID: 093b6279 Firmware: fw4-0.9.0
+Acc m/s^2 0.00 0.00 0.00 0.00
+Gyro deg/s  0.0 0.0 0.0 
+Magn.Ind.Sens 0.00 0.00 0.00 0.00
+P_pitot / Pa 0.00
+Pabs / hPa 948.70
+Pabs noise RMS / Pa 55.50
+Sensor Temp = 0.00
+U_batt = 11.90
+Sats: 0 Speed-Accuracy = 0.00m/s, GNSS time: 00:00:00
+Induction NED: 0.00 0.00 0.00  Strength = 0.00
+AHRS-Heading = 182.3 Inclination = 61.9 MagAnomaly = 0.00%
+No D-GNSS-fix
+== F4
+Sensor ID: 093b6279 Firmware: fw4-0.9.0
+Acc m/s^2 0.00 0.00 0.01 0.01
+Gyro deg/s  -200.5 0.0 0.0 
+Magn.Ind.Sens -1.00 -2.67 -0.13 2.86
+P_pitot / Pa -12.34
+Pabs / hPa 1013.25
+Pabs noise RMS / Pa 0.00
+Sensor Temp = -40.00
+U_batt = 14.20
+Sats: 0 Speed-Accuracy = 0.00m/s, GNSS time: 00:00:00
+Induction NED: -1.00 0.00 -1.00  Strength = 1.41
+AHRS-Heading = 360.0 Inclination = 0.0 MagAnomaly = -50.00%
+No D-GNSS-fix
+== F5
+Sensor ID: 093b6279 Firmware: fw4-0.9.0
+Acc m/s^2 0.00 0.00 0.01 0.01
+Gyro deg/s  -200.5 0.0 0.0 
+Magn.Ind.Sens -1.00 -2.67 -0.13 2.86
+P_pitot / Pa -12.34
+Pabs / hPa 1013.25
+Pabs noise RMS / Pa 0.00
+Sensor Temp = -40.00
+U_batt = 14.20
+Sats: 0 Speed-Accuracy = 0.00m/s, GNSS time: 00:00:00
+Induction NED: -1.00 0.00 -1.00  Strength = 1.41
+AHRS-Heading = 180.0 Inclination = 0.0 MagAnomaly = -50.00%
+No D-GNSS-fix
+== F6
+Sensor ID: 093b6279 Firmware: fw4-0.9.0
+Acc m/s^2 0.00 0.00 0.01 0.01
+Gyro deg/s  -200.5 0.0 0.0 
+Magn.Ind.Sens -1.00 -2.67 -0.13 2.86
+P_pitot / Pa -12.34
+Pabs / hPa 1013.25
+Pabs noise RMS / Pa 0.00
+Sensor Temp = -40.00
+U_batt = 14.20
+Sats: 0 Speed-Accuracy = 0.00m/s, GNSS time: 00:00:00
+Induction NED: -1.00 0.00 -1.00  Strength = 1.41
+AHRS-Heading = 180.0 Inclination = 0.0 MagAnomaly = -50.00%
+No D-GNSS-fix
+== F7
+Sensor ID: 093b6279 Firmware: fw4-0.9.0
+Acc m/s^2 0.00 0.00 0.01 0.01
+Gyro deg/s  -200.5 0.0 0.0 
+Magn.Ind.Sens -1.00 -2.67 -0.13 2.86
+P_pitot / Pa -12.34
+Pabs / hPa 1013.25
+Pabs noise RMS / Pa 0.00
+Sensor Temp = -40.00
+U_batt = 14.20
+Sats: 0 Speed-Accuracy = 0.00m/s, GNSS time: 00:00:00
+Induction NED: -1.00 0.00 -1.00  Strength = 1.41
+AHRS-Heading = 270.0 Inclination = 0.0 MagAnomaly = -50.00%
+No D-GNSS-fix
+== F8
+Sensor ID: 093b6279 Firmware: fw4-0.9.0
+Acc m/s^2 0.00 0.00 0.01 0.01
+Gyro deg/s  -200.5 0.0 0.0 
+Magn.Ind.Sens -1.00 -2.67 -0.13 2.86
+P_pitot / Pa -12.34
+Pabs / hPa 1013.25
+Pabs noise RMS / Pa 0.00
+Sensor Temp = -40.00
+U_batt = 14.20
+Sats: 0 Speed-Accuracy = 0.00m/s, GNSS time: 00:00:00
+Induction NED: -1.00 0.00 -1.00  Strength = 1.41
+AHRS-Heading = 355.2 Inclination = 0.0 MagAnomaly = -50.00%
+No D-GNSS-fix
+== F9
+Sensor ID: 093b6279 Firmware: fw4-0.9.0
+Acc m/s^2 0.00 0.00 0.01 0.01
+Gyro deg/s  -200.5 0.0 0.0 
+Magn.Ind.Sens -1.00 -2.67 -0.13 2.86
+P_pitot / Pa -12.34
+Pabs / hPa 1013.25
+Pabs noise RMS / Pa 0.00
+Sensor Temp = -40.00
+U_batt = 14.20
+Sats: 0 Speed-Accuracy = 0.00m/s, GNSS time: 00:00:00
+Induction NED: -1.00 0.00 -1.00  Strength = 1.41
+AHRS-Heading = 329.6 Inclination = 0.0 MagAnomaly = -50.00%
+No D-GNSS-fix
+== F10
+Sensor ID: 093b6279 Firmware: fw4-0.9.0
+Acc m/s^2 1000000000.00 -1000000000.00 2147483647.00 2147483647.00
+Gyro deg/s  2147483647.0 -2147483647.0 2147483647.0 
+Magn.Ind.Sens -2147483647.00 0.00 2147483520.00 0.00
+P_pitot / Pa 0.00
+Pabs / hPa 0.00
+Pabs noise RMS / Pa 0.00
+Sensor Temp = -2147483647.00
+U_batt = -0.21
+Sats: 255 Speed-Accuracy = 2147483647.00m/s, GNSS time: 99:00:55
+Induction NED: 2147483647.00 0.00 -2147483647.00  Strength = 0.00
+AHRS-Heading = 0.4 Inclination = 0.0 MagAnomaly = 2147483647.00%
+D-GNSS: BaseLength: 2147483647.00m  SlaveDown = 2147483647.00m D-GNSS-Heading= -2147483647.0
+== F11
+Sensor ID: 093b6279 Firmware: fw4-0.9.0
+Acc m/s^2 16777216.00 -8388607.50 1.00 18757498.00
+Gyro deg/s  573.0 1145.9 1718.9 
+Magn.Ind.Sens 100.00 -100.00 0.01 141.42
+P_pitot / Pa 1234.56
+Pabs / hPa 1200.00
+Pabs noise RMS / Pa 415.31
+Sensor Temp = 85.00
+U_batt = 36.54
+Sats: 32 Speed-Accuracy = 12.35m/s, GNSS time: 23:59:59
+Induction NED: -1.00 -1.00 -1.00  Strength = 1.73
+AHRS-Heading = 58.0 Inclination = -137.0 MagAnomaly = 123.40%
+D-GNSS: BaseLength: 1.70m  SlaveDown = 0.75m D-GNSS-Heading= -177.6
+== F12
+Sensor ID: 093b6279 Firmware: fw4-0.9.0
+Acc m/s^2 1.13 -1.38 1.63 2.41
+Gyro deg/s  0.6 -6.3 12.0 
+Magn.Ind.Sens 1.50 -1.25 0.10 1.96
+P_pitot / Pa 51.01
+Pabs / hPa 827.11
+Pabs noise RMS / Pa 1.41
+Sensor Temp = 22.00
+U_batt = 11.74
+Sats: 1 Speed-Accuracy = 0.10m/s, GNSS time: 01:11:21
+Induction NED: 0.41 -0.01 0.81  Strength = 0.91
+AHRS-Heading = 74.7 Inclination = 86.1 MagAnomaly = 0.10%
+No D-GNSS-fix
+== F13
+Sensor ID: 093b6279 Firmware: fw4-0.9.0
+Acc m/s^2 2.13 -2.38 2.63 4.13
+Gyro deg/s  1.1 -6.9 12.6 
+Magn.Ind.Sens 2.50 -2.25 0.20 3.37
+P_pitot / Pa 52.01
+Pabs / hPa 854.22
+Pabs noise RMS / Pa 2.67
+Sensor Temp = 23.00
+U_batt = 12.20
+Sats: 2 Speed-Accuracy = 0.20m/s, GNSS time: 02:12:22
+Induction NED: 0.42 -0.02 0.82  Strength = 0.92
+AHRS-Heading = 132.5 Inclination = 73.9 MagAnomaly = 0.20%
+No D-GNSS-fix
+== F14
+Sensor ID: 093b6279 Firmware: fw4-0.9.0
+Acc m/s^2 3.13 -3.38 3.63 5.86
+Gyro deg/s  1.7 -7.4 13.2 
+Magn.Ind.Sens 3.50 -3.25 0.30 4.79
+P_pitot / Pa 53.01
+Pabs / hPa 881.33
+Pabs noise RMS / Pa 4.04
+Sensor Temp = 24.00
+U_batt = 12.30
+Sats: 3 Speed-Accuracy = 0.30m/s, GNSS time: 03:13:23
+Induction NED: 0.43 -0.03 0.83  Strength = 0.94
+AHRS-Heading = 189.8 Inclination = 63.3 MagAnomaly = 0.30%
+D-GNSS: BaseLength: 3.11m  SlaveDown = 0.03m D-GNSS-Heading= 174.8
+== F15
+Sensor ID: 093b6279 Firmware: fw4-0.9.0
+Acc m/s^2 4.13 -4.38 4.63 7.59
+Gyro deg/s  2.3 -8.0 13.8 
+Magn.Ind.Sens 4.50 -4.25 0.40 6.20
+P_pitot / Pa 54.01
+Pabs / hPa 908.44
+Pabs noise RMS / Pa 5.40
+Sensor Temp = 25.00
+U_batt = 12.40
+Sats: 4 Speed-Accuracy = 0.40m/s, GNSS time: 04:14:24
+Induction NED: 0.44 -0.04 0.84  Strength = 0.95
+AHRS-Heading = 247.1 Inclination = 51.2 MagAnomaly = 0.40%
+No D-GNSS-fix
+== F16
+Sensor ID: 093b6279 Firmware: fw4-0.9.0
+Acc m/s^2 5.13 -5.38 5.63 9.32
+Gyro deg/s  2.9 -8.6 14.3 
+Magn.Ind.Sens 5.50 -5.25 0.50 7.62
+P_pitot / Pa 55.01
+Pabs / hPa 935.55
+Pabs noise RMS / Pa 7.03
+Sensor Temp = 26.00
+U_batt = 12.50
+Sats: 5 Speed-Accuracy = 0.50m/s, GNSS time: 05:15:25
+Induction NED: 0.45 -0.05 0.85  Strength = 0.96
+AHRS-Heading = 304.4 Inclination = 38.5 MagAnomaly = 0.50%
+No D-GNSS-fix
+== F17
+Sensor ID: 093b6279 Firmware: fw4-0.9.0
+Acc m/s^2 6.13 -6.38 6.63 11.05
+Gyro deg/s  3.4 -9.2 14.9 
+Magn.Ind.Sens 6.50 -6.25 0.60 9.04
+P_pitot / Pa 56.01
+Pabs / hPa 962.66
+Pabs noise RMS / Pa 8.37
+Sensor Temp = 27.00
+U_batt = 12.60
+Sats: 6 Speed-Accuracy = 0.60m/s, GNSS time: 06:16:26
+Induction NED: 0.46 -0.06 0.86  Strength = 0.98
+AHRS-Heading = 1.7 Inclination = 26.4 MagAnomaly = 0.60%
+No D-GNSS-fix
+== F18
+Sensor ID: 093b6279 Firmware: fw4-0.9.0
+Acc m/s^2 7.13 -7.38 7.63 12.78
+Gyro deg/s  4.0 -9.7 15.5 
+Magn.Ind.Sens 7.50 -7.25 0.70 10.45
+P_pitot / Pa 57.01
+Pabs / hPa 989.77
+Pabs noise RMS / Pa 9.75
+Sensor Temp = 28.00
+U_batt = 12.70
+Sats: 7 Speed-Accuracy = 0.70m/s, GNSS time: 07:17:27
+Induction NED: 0.47 -0.07 0.87  Strength = 0.99
+AHRS-Heading = 59.0 Inclination = 15.8 MagAnomaly = 0.70%
+D-GNSS: BaseLength: 7.13m  SlaveDown = 0.07m D-GNSS-Heading= 403.9
+== F19
+Sensor ID: 093b6279 Firmware: fw4-0.9.0
+Acc m/s^2 8.13 -8.38 8.63 14.51
+Gyro deg/s  4.6 -10.3 16.0 
+Magn.Ind.Sens 8.50 -8.25 0.80 11.87
+P_pitot / Pa 58.01
+Pabs / hPa 1016.88
+Pabs noise RMS / Pa 11.12
+Sensor Temp = 29.00
+U_batt = 12.80
+Sats: 8 Speed-Accuracy = 0.80m/s, GNSS time: 08:18:28
+Induction NED: 0.48 -0.08 0.88  Strength = 1.01
+AHRS-Heading = 116.3 Inclination = 7.0 MagAnomaly = 0.80%
+No D-GNSS-fix
+== E20
+eeprom/261226_101112.EEPROM
+SHA256(Flash Program) = 
+01080f161d242b323940474e555c636a
+71787f868d949ba2a9b0b7bec5ccd3da
+Fw = fw4-0.9.0
+Hw = 093b6279003500423137510d38393336
+Option bytes = 00
+SHA256(text above) = 
+ec4a358aa5502c6ba0dd7f4713f8dd2d
+b9d44875cafefdb2ca0d29d1bf2ee1a0
+== E21
+eeprom/261226_101112.EEPROM
+SHA256(Flash Program) = 
+030a11181f262d343b424950575e656c
+737a81888f969da4abb2b9c0c7ced5dc
+Fw = fw4-0.9.0
+Hw = 093b6279003500423137510d38393336
+SensTilt_Roll = 7.9999995e0
+SensTilt_Pitch = -3.9999998e0
+SensTilt_Yaw = 1.7999999e2
+Pitot_Offset = -1.2500000e1
+Pitot_Span = 1.0000000e0
+QNH-delta = 0.0
+Mag_Auto_Calib = 0.0
+Vario_TC = 2.0000000e0
+Vario_Int_TC = 3.0000000e1
+Wind_TC = 5.0000000e0
+Mean_Wind_TC = 3.0000000e1
+HorizBlockUntil = 2026-5-7
+Vario_P_TC = 3.0000000e0
+GNSS_CONFIG = 1.0000000e0
+ANT_BASELEN = 1.0000000e0
+ANT_SLAVE_DOWN = -2.0000000e-1
+ANT_SLAVE_RIGHT = 9.9999990e-8
+Mag_0 = 1.0000000e-1
+Mag_1 = 1.0000000e0
+Mag_2 = 0.0
+Mag_3 = 0.0
+Mag_4 = 2.0000000e-1
+Mag_5 = -1.0000000e0
+Mag_6 = 1.0000000e2
+Mag_7 = 1.0000000e4
+Mag_8 = 1.0000001e-3
+Mag_9 = 3.4028236e38
+Mag_a = 0.0
+Mag_b = 0.0
+XMag_0 = -6.0000000e-1
+XMag_1 = 1.0000000e8
+XMag_2 = 1.0000000e10
+XMag_3 = 0.0
+XMag_4 = 9.9999961e0
+XMag_5 = 9.9999990e-1
+XMag_6 = 1.0000000e1
+XMag_7 = 9.9999980e-2
+XMag_8 = inf
+XMag_9 = -inf
+XMag_a = nan
+XMag_b = 1.6777214e7
+Acc_0 = 9.9999990e-3
+Acc_1 = 1.0000000e0
+Acc_2 = -1.9999999e-2
+Acc_3 = 1.0099999e0
+Acc_4 = 2.9999998e-2
+Acc_5 = 9.8999996e-1
+Option bytes = aa
+SHA256(text above) = 
+852881df4072d52b90478ef659721c14
+2b6f6d54eae04cd3ff38a9c90eb4843d
+== E22
+eeprom/261226_101112.EEPROM
+SHA256(Flash Program) = 
+c8cfd6dde4ebf2f900070e151c232a31
+383f464d545b626970777e858c939aa1
+Fw = fw4-0.9.0
+Hw = 093b6279003500423137510d38393336
+SensTilt_Roll = inf
+SensTilt_Pitch = nan
+SensTilt_Yaw = -inf
+Pitot_Offset = 3.4028236e38
+Pitot_Span = 0.0
+Mag_Auto_Calib = 0.0
+Vario_Int_TC = 9.9999990e-6
+Mean_Wind_TC = 1.0000000e3
+HorizBlockUntil = 2000-1-1
+GNSS_CONFIG = -1.2300000e2
+ANT_SLAVE_DOWN = 1.2345600e2
+XMag_0 = 1.0000000e-1
+XMag_1 = 1.0000000e0
+XMag_2 = 0.0
+XMag_3 = 0.0
+XMag_4 = 2.0000000e-1
+XMag_5 = -1.0000000e0
+XMag_6 = 1.0000000e2
+XMag_7 = 1.0000000e4
+XMag_8 = 1.0000001e-3
+XMag_9 = 3.4028236e38
+XMag_a = 0.0
+XMag_b = 0.0
+Option bytes = 55
+SHA256(text above) = 
+08e888ba605f7bee048ec47667589295
+e0c5c09e9df4e6ff3db18c14b83bab10
+== E23
+eeprom/261226_101112.EEPROM
+SHA256(Flash Program) = 
+0910171e252c333a41484f565d646b72
+7980878e959ca3aab1b8bfc6cdd4dbe2
+Fw = fw4-0.9.0
+Hw = 093b6279003500423137510d38393336
+HorizBlockUntil = 0-0-0
+Acc_0 = 0.0
+Acc_1 = 1.0000000e0
+Acc_2 = 0.0
+Acc_3 = 1.0000000e0
+Acc_4 = 0.0
+Acc_5 = 1.0000000e0
+Option bytes = 01
+SHA256(text above) = 
+8210f870887e298ad66b7f24913a9943
+ee62a53ff62bd25dc4574edf3c5816b5

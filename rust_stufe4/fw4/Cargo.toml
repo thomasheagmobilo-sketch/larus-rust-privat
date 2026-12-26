@@ -13,6 +13,7 @@ larus_eeprom = { path = "../larus_eeprom" }
 larus_update = { path = "../larus_update" }
 larus_cmd = { path = "../larus_cmd" }
 larus_gnss = { path = "../larus_gnss" }
+larus_mic = { path = "../larus_mic" }
 larus_link = { path = "../larus_link", optional = true }
 synopsys-usb-otg = { version = "0.4", features = ["cortex-m", "fs"], optional = true }
 usb-device = { version = "0.3", optional = true }

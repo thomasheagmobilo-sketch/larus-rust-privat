@@ -25,6 +25,14 @@ unsafe impl GlobalAlloc for Arena {
 #[global_allocator] static A: Arena = Arena;
 pub fn reset() { unsafe { POS = 0; } }
 
+#[cfg_attr(not(feature = "sd"), allow(dead_code))]   // der EEPROM-Auszug braucht die Karte
+pub mod dump_text { include!("../../dump_text.rs"); }
+/// `dump_sensor_readings`: die Datei sensor.readings liegt auf der Karte (storage.rs); gilt ab `start`
+pub static mut DUMP_REQUESTED: bool = false;
+/// gesetzt: statt NMEA der Klartextblock mit den Sensorwerten
+static mut DUMP: Option<dump_text::SensorDump> = None;
+static mut DUMP_COUNT: u32 = 0;
+
 const U1: u32 = 0x4001_1000;
 const U2: u32 = 0x4000_4400;
 const BAUD: u32 = 38_400;
@@ -92,6 +100,10 @@ fn send(l: &[u8]) {
     if l.is_empty() || l.len() > BLOCK { return; }
     // Bluetooth auch dann, wenn USART1/2 noch belegt sind (NMEA_Output.cpp)
     crate::bluetooth::transmit(l);
+    send_uart(l);
+}
+/// nur USART1/2; `l` hoechstens BLOCK lang
+fn send_uart(l: &[u8]) {
     if busy() { unsafe { NMEA_BUSY += 1; } return; }
     cortex_m::interrupt::free(|_| unsafe {
         OUT[..l.len()].copy_from_slice(l);
@@ -124,10 +136,44 @@ static mut RUNNING: bool = false;
 pub fn start() {
     cortex_m::interrupt::free(|_| unsafe {
         RUNNING = true; NEXT_MS = millis();
+        if DUMP_REQUESTED { DUMP = Some(dump_text::SensorDump::new()); }
         // wie USART_1_Init in der NMEA-Aufgabe: ab jetzt wird auch empfangen
         RX_READY = true;
         modify(U1 + 0xC, 0, RX_ON);
     });
+}
+
+/// Schleife `dump_sensor_readings` der C++-Aufgabe: mit 100 Hz mitteln, mit 2 Hz den Klartextblock an USB und USART1/2 senden.
+/// Bluetooth bekommt dabei nichts, PLARS entfaellt. USB wird nur mit dem Feature usb bedient (das Original erzwingt es).
+fn dump_service(d: &mut dump_text::SensorDump) {
+    // wie synchronous_timer: Rueckstand nachholen, nach langem Halt neu ansetzen
+    let now = millis();
+    unsafe { if (now.wrapping_sub(NEXT_MS) as i32) > 500 { NEXT_MS = now; } }
+    while unsafe { (now.wrapping_sub(NEXT_MS) as i32) >= 0 } {
+        unsafe { NEXT_MS = NEXT_MS.wrapping_add(10); }
+        let o = unsafe { &*(&raw const crate::comm::observations) };
+        let sv = unsafe { &*(&raw const crate::comm::state_vector) };
+        let induction = [sv[31], sv[32], sv[33]];
+        d.decimate(o.static_pressure, o.supply_voltage, sv[19], induction);
+        unsafe {
+            DUMP_COUNT += 1;
+            if DUMP_COUNT < 50 { continue; }
+            DUMP_COUNT = 0;
+        }
+        let b = unsafe { &(*(&raw const crate::comm::coordinates)).0 };
+        let r = dump_text::Reading {
+            id: crate::hw::unique_id()[0], firmware: concat!("fw4-", env!("CARGO_PKG_VERSION")),
+            acc: o.acc, gyro: o.gyro, mag: o.mag, pitot_pressure: o.pitot_pressure, temperature: o.static_sensor_temperature,
+            sats: b[42], speed_acc: raw_f32(b, 32), hour: b[39], minute: b[40], second: b[41], sat_fix_type: b[43],
+            rel_pos_ned: [raw_f32(b, 52), raw_f32(b, 56), raw_f32(b, 60)], rel_pos_heading: raw_f32(b, 64),
+            nav_induction: induction, magnetic_disturbance: sv[27],
+        };
+        let mut p = alloc::vec::Vec::with_capacity(dump_text::SENSOR_TEXT_MAX);
+        d.format(&r, &mut p);
+        #[cfg(feature = "usb")] crate::usb::write(&p);
+        if p.len() <= BLOCK { send_uart(&p); }
+        drop(p); reset();
+    }
 }
 
 /// Zeitplan der C++-Aufgabe (NMEA_Output.cpp): alle 250 ms Lage, Vario und (mit Fix) Wind, jedes 6. Mal dazu RMC, GGA, PLARB, PLARD,
@@ -137,7 +183,9 @@ pub fn service() {
     use larus_algo::nmea::*;
     use alloc::vec::Vec;
     unsafe {
-        if !ACTIVE || !RUNNING || (millis().wrapping_sub(NEXT_MS) as i32) < 0 { return; }
+        if !ACTIVE || !RUNNING { return; }
+        if let Some(d) = DUMP.as_mut() { dump_service(d); return; }
+        if (millis().wrapping_sub(NEXT_MS) as i32) < 0 { return; }
         NEXT_MS = NEXT_MS.wrapping_add(PERIOD_MS);
         if (millis().wrapping_sub(NEXT_MS) as i32) > 0 { NEXT_MS = millis().wrapping_add(PERIOD_MS); }
     }

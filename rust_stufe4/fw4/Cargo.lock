@@ -125,6 +125,7 @@ dependencies = [
  "larus_eeprom",
  "larus_gnss",
  "larus_link",
+ "larus_mic",
  "larus_update",
  "libm",
  "stm32-metapac",
@@ -174,6 +175,13 @@ version = "0.1.0"
 [[package]]
 name = "larus_link"
 version = "0.1.0"
+
+[[package]]
+name = "larus_mic"
+version = "0.1.0"
+dependencies = [
+ "libm",
+]
 
 [[package]]
 name = "larus_update"

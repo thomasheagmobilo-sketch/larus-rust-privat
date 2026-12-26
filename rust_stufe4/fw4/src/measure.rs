@@ -3,7 +3,7 @@
 //! Hier ruft der Kartentreiber `poll` auf, solange die Karte beschaeftigt ist (sd.rs): ein langsamer Kartenzugriff haelt die
 //! Messung nicht an. Das ist kein Interrupt, der Zyklus laeuft nur an diesen festen Stellen. Er greift selbst nie auf die Karte zu.
 #![allow(static_mut_refs)]
-use crate::{adc, bluetooth, can_out, cmd, comm, gnss, hw, mti, ms5611, nmea_out, panel, pitot};
+use crate::{adc, bluetooth, can_out, cmd, comm, gnss, hw, mic, mti, ms5611, nmea_out, panel, pitot};
 use crate::{state_clear, state_set, CYCLES, MS5611_STATIC_AVAILABLE, MTI_SENSOR_AVAILABLE, PITOT_SENSOR_AVAILABLE};
 use core::sync::atomic::Ordering;
 
@@ -26,7 +26,7 @@ pub fn active() -> bool { unsafe { ACTIVE } }
 pub fn stop() -> u32 { unsafe { RUNNING = false; SEEN } }
 
 /// aus dem Kartentreiber
-pub fn poll_nested() { if poll() { unsafe { CYCLES_NESTED += 1; } } }
+pub fn poll_nested() { if poll() { unsafe { CYCLES_NESTED += 1; } } else { mic::service(); } }
 
 /// Zyklus rechnen, falls die IMU neue Daten hat
 fn poll() -> bool {
@@ -52,7 +52,8 @@ pub fn wait(timeout_ms: u32) -> bool {
         if poll() || unsafe { COUNT } != n { return true; }
         if hw::millis().wrapping_sub(t) >= timeout_ms { return false; }
         crate::background();
-        cortex_m::asm::wfi();
+        // ein angefangener Mikrofon-Block wird Stueck fuer Stueck weitergerechnet, dazwischen wieder die IMU
+        if !mic::busy() { cortex_m::asm::wfi(); }
     }
 }
 

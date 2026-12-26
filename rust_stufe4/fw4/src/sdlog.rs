@@ -128,7 +128,7 @@ pub fn write_reboot_report(reason: &str) {
     x.s("Firmware: "); x.s(FW_STRING); x.nl();
     x.s("Time:     "); x.s(time_text(source)); x.nl();
     x.s("Reboot:   "); x.s(reason); x.nl();
-    x.s("Hardware: "); x.x(crate::hw::rd(0x1FFF_7A10)); x.nl();
+    x.s("Hardware: "); x.x(crate::hw::unique_id()[0]); x.nl();
     if unsafe { larus_file_put(name.as_ptr(), x.b.as_ptr(), x.n as u32) } != 0 { puts("REBOOT-Bericht: Fehler\r\n"); }
 }
 

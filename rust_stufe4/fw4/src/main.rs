@@ -6,6 +6,7 @@ extern crate alloc;
 mod adc;
 mod bluetooth;
 mod cmd;
+mod mic;
 mod comm;
 mod nmea_out;
 mod can_out;
@@ -52,6 +53,7 @@ pub fn background() {
         gnss::poll(); cmd::service(); nmea_out::service();
         panel::service();
         bluetooth::service();
+        mic::service();
         // nicht aus einem Messzyklus heraus (Neustart eines Sensors): ein Kartenzugriff hielte ihn an
         #[cfg(feature = "sd")]
         if !measure::active() { link::service(); }
@@ -138,6 +140,7 @@ fn main() -> ! {
     link::init();
     #[cfg(feature = "usb")]
     usb::init();
+    mic::init();
     let mut pitot = pitot::Pitot::new();
     let mut seen = 0u32;
     // Drucksensor (I2C2). Fehlt er, laeuft alles andere trotzdem; ms.poll() versucht es jede Sekunde neu.
