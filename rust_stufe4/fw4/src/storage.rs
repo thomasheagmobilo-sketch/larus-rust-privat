@@ -61,6 +61,7 @@ pub fn start() -> Storage {
     if crate::config::read_ini_from_sd() { puts("ini angewendet\r\n"); }
     s
 }
+fn uid() -> [u32; 4] { [rd(UID), rd(UID + 4), rd(UID + 8), 0] }
 /// Karte ist (wieder) da: ausstehenden Absturzbericht schreiben, Ordner anlegen
 fn card_ready() {
     if let Some(d) = crate::crash::pending_for_writing() {
@@ -110,13 +111,14 @@ impl Storage {
             number += 1;
         }
         let end = name.iter().position(|&c| c == 0).unwrap_or(name.len() - 1);
+        // der Kopf enthaelt die Konfiguration schon, eine aeltere Merke waere ein zweiter Kopf (uSD_handler.cpp:773 setzt sie genau einmal)
+        unsafe { comm::write_configuration_data_now = false; }
         let mut f = LogFile::open(&name[..end + 1]);
-        let uid = [rd(UID), rd(UID + 4), rd(UID + 8), 0];
         let mut ee = [0u32; 256];
         let words = crate::config::dump(&mut ee);
         let state = unsafe { comm::system_state };
         // SHA256 der Firmware wird hier nicht berechnet (Nullen)
-        if !sdlog::header(&mut f, uid, &[0; 32], &ee[..words], state) { self.log = Some(f); self.failed(); return; }
+        if !sdlog::header(&mut f, uid(), &[0; 32], &ee[..words], state) { self.log = Some(f); self.failed(); return; }
         // Kopf sofort sichern: sonst bleibt die Datei bis zum ersten f_sync leer (Verzeichniseintrag mit Laenge 0)
         if unsafe { larus_log_sync() } != 0 { self.log = Some(f); self.failed(); return; }
         self.old_state = state;
@@ -142,7 +144,16 @@ impl Storage {
         }
         let Some(f) = self.log.as_mut() else { return };
         let t0 = millis();
-        let ok = {
+        // neue Konfiguration (communicator.cpp `write_configuration`): Kopfsaetze samt EEPROM erneut, vor `v` (setzt die Arena zurueck)
+        let mut head = true;
+        if unsafe { core::mem::take(&mut comm::write_configuration_data_now) } {
+            let mut ee = [0u32; 256];
+            let words = crate::config::dump(&mut ee);
+            let state = unsafe { comm::system_state };
+            self.old_state = state;
+            head = sdlog::header(f, uid(), &[0; 32], &ee[..words], state);
+        }
+        let ok = head && {
             let mut v: Vec<u32> = Vec::with_capacity(64);
             let state = unsafe { comm::system_state };
             if state != self.old_state { self.old_state = state; append_record(sdlog::SENSOR_STATUS, &[state], &mut v); }

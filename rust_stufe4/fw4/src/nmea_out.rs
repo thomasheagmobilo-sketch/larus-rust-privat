@@ -4,6 +4,7 @@
 #![allow(static_mut_refs)]
 use core::alloc::{GlobalAlloc, Layout};
 use crate::hw::{gpio_af, millis, modify, rd, wr, GPIOA, RCC_APB1ENR, RCC_APB2ENR};
+use larus_cmd::Fifo;
 
 const SZ: usize = 4096;
 #[repr(align(8))] struct Buf([u8; SZ]);
@@ -29,6 +30,14 @@ const U2: u32 = 0x4000_4400;
 const BAUD: u32 = 38_400;
 const CR1_ON: u32 = (1 << 13) | (1 << 3);   // UE, TE
 const TXEIE: u32 = 1 << 7;
+/// RE, RXNEIE: Empfang nur auf USART1 (PA10, NMEA_listener.cpp)
+const RX_ON: u32 = (1 << 2) | (1 << 5);
+/// C++: UART1_RX_QUEUE_SIZE 128, bei voller Schlange faellt das Byte weg
+static mut RX: Fifo<u8, 128> = Fifo::new();
+static mut RX_READY: bool = false;
+#[no_mangle] pub static mut UART1_RX_DROPPED: u32 = 0;
+pub fn rx_ready() -> bool { unsafe { RX_READY } }
+pub fn rx_take() -> Option<u8> { cortex_m::interrupt::free(|_| unsafe { RX.receive() }) }
 
 /// Sendeblock, den beide Schnittstellen im Interrupt abarbeiten (C++: DMA). Laenge 0 = frei.
 const BLOCK: usize = 1024;
@@ -44,6 +53,7 @@ pub fn init() {
     modify(RCC_APB2ENR, 0, 1 << 4);
     modify(RCC_APB1ENR, 0, 1 << 17);
     gpio_af(GPIOA, 9, 7, false, false);
+    gpio_af(GPIOA, 10, 7, false, false);
     gpio_af(GPIOA, 2, 7, false, false);
     wr(U1 + 8, (84_000_000 + BAUD / 2) / BAUD);
     wr(U2 + 8, (42_000_000 + BAUD / 2) / BAUD);
@@ -55,14 +65,27 @@ pub fn init() {
         ACTIVE = true; NEXT_MS = millis();
     }
 }
-unsafe fn isr(port: usize, usart: u32) {
-    if rd(usart) & 0x80 == 0 { return; }
+unsafe fn isr(port: usize, usart: u32, cr1: u32) {
+    // TXE zaehlt nur mit TXEIE: sonst weckt ein Empfang auch den Sendeteil
+    if rd(usart) & 0x80 == 0 || rd(usart + 0xC) & TXEIE == 0 { return; }
     let k = SENT[port];
     if k < OUT_LEN { wr(usart + 4, OUT[k] as u32); core::ptr::write_volatile(&raw mut SENT[port], k + 1); }
-    if k + 1 >= OUT_LEN { wr(usart + 0xC, CR1_ON); }
+    if k + 1 >= OUT_LEN { wr(usart + 0xC, cr1); }
 }
-#[no_mangle] pub extern "C" fn USART1() { unsafe { isr(0, U1) } }
-#[no_mangle] pub extern "C" fn USART2() { unsafe { isr(1, U2) } }
+/// USART1: CR1 mit Empfang, sobald `start` ihn freigegeben hat
+unsafe fn u1_cr1() -> u32 { if RX_READY { CR1_ON | RX_ON } else { CR1_ON } }
+#[no_mangle]
+pub extern "C" fn USART1() {
+    unsafe {
+        let sr = rd(U1);
+        if RX_READY && sr & ((1 << 5) | (1 << 3)) != 0 {      // RXNE, ORE: SR dann DR lesen loescht beides
+            let b = rd(U1 + 4) as u8;
+            if sr & (1 << 5) != 0 && !RX.send(b) { UART1_RX_DROPPED += 1; }
+        }
+        isr(0, U1, u1_cr1());
+    }
+}
+#[no_mangle] pub extern "C" fn USART2() { unsafe { isr(1, U2, CR1_ON) } }
 fn busy() -> bool { unsafe { (0..2).any(|k| core::ptr::read_volatile(&raw const SENT[k]) < OUT_LEN) } }
 fn send(l: &[u8]) {
     #[cfg(feature = "usb")] crate::usb::write(l);
@@ -72,7 +95,7 @@ fn send(l: &[u8]) {
         OUT[..l.len()].copy_from_slice(l);
         OUT_LEN = l.len();
         SENT = [0; 2];
-        wr(U1 + 0xC, CR1_ON | TXEIE);
+        wr(U1 + 0xC, u1_cr1() | TXEIE);
         wr(U2 + 0xC, CR1_ON | TXEIE);
     });
 }
@@ -96,7 +119,14 @@ static mut NEXT_MS: u32 = 0;
 static mut COUNT: u32 = DECIMATION;
 static mut RUNNING: bool = false;
 /// NMEA_task.resume(): erst nach dem Anlauf des Organizers senden
-pub fn start() { unsafe { RUNNING = true; NEXT_MS = millis(); } }
+pub fn start() {
+    cortex_m::interrupt::free(|_| unsafe {
+        RUNNING = true; NEXT_MS = millis();
+        // wie USART_1_Init in der NMEA-Aufgabe: ab jetzt wird auch empfangen
+        RX_READY = true;
+        modify(U1 + 0xC, 0, RX_ON);
+    });
+}
 
 /// Zeitplan der C++-Aufgabe (NMEA_Output.cpp): alle 250 ms Lage, Vario und (mit Fix) Wind, jedes 6. Mal dazu RMC, GGA, PLARB, PLARD,
 /// mittlerer Wind (mit Fix) und PLARF. Ohne IMU entfallen die schnellen Zeilen, Kurs und Geschwindigkeit kommen dann vom Empfaenger.
@@ -137,6 +167,8 @@ pub fn service() {
         if imu && fix { format_plarw(sv[9], sv[10], b'A', &mut p); }
         format_plarf(concat!("fw4-", env!("CARGO_PKG_VERSION")).as_bytes(), &mut p);
     }
+    // am CAN empfangene Einstellungen als PLARS wiedergeben (NMEA_Output.cpp: nach den langsamen Zeilen)
+    while let Some(s) = unsafe { crate::cmd::SETTINGS.receive() } { format_plars(s.value, s.kind as u32, &mut p); }
     send(&p);
     drop(p); reset();
 }

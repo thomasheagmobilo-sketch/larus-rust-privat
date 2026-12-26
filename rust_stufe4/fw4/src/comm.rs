@@ -5,11 +5,10 @@
 use core::mem::MaybeUninit;
 use larus_algo::nav_misc::ParamStore;
 use larus_algo::nav_navigator::{GnssCoordinates, GnssType, StateVector};
-use larus_algo::nav_organizer::{Conf, DGnssCoordinates, Host, MeasurementData, Organizer};
+use larus_algo::nav_organizer::{Command, Conf, DGnssCoordinates, Host, MeasurementData, Organizer};
+use larus_gnss::{Receiver, Watchdog};
 use larus_algo::vector::Float3Vector;
 
-pub const GNSS_AVAILABLE: u32 = 0x1;
-pub const D_GNSS_AVAILABLE: u32 = 0x2;
 pub const HORIZON_NOT_AVAILABLE: u32 = 0x10000;
 
 #[repr(C)]
@@ -56,13 +55,18 @@ impl FwHost {
     }
 }
 
+/// wie `flight_event_queue`: Ereignis fuer den Logger
+pub fn signal_event(code: u32) { unsafe { LAST_EVENT = code; EVENT_RING[LOGGER_EVENTS as usize % EVENTS] = code; LOGGER_EVENTS = LOGGER_EVENTS.wrapping_add(1); } }
+/// `write_configuration_data_now`: der Logger schreibt die Kopfsaetze samt EEPROM erneut
+pub static mut write_configuration_data_now: bool = false;
+/// Empfaenger laut Konfiguration, beim Start festgelegt
+pub fn receiver() -> Receiver { unsafe { STATE.receiver } }
+
 fn gnss_cfg() -> f32 {
     #[cfg(feature = "replay")]
     { let o = unsafe { core::ptr::read_volatile(GNSS_CFG_OVERRIDE.as_ptr()) }; if o >= 1.0 && o <= 4.0 { return o; } }
     crate::config::conf(Conf::GnssConfiguration)
 }
-/// gerundet und begrenzt wie `GNSS_configuration` in communicator.cpp: ausserhalb 1..4 gilt 1
-fn gnss_type(config: f32) -> u32 { if config >= 1.0 && config <= 4.0 { (config + 0.5) as u32 } else { 1 } }
 
 impl Host for FwHost {
     fn config(&self, id: Conf) -> f32 {
@@ -81,16 +85,16 @@ impl Host for FwHost {
     }
     fn acc_calibration(&self) -> Option<[f32; 6]> { crate::config::read_block(crate::config::ACCELEROMETER_CALIBRATION) }
     fn store_acc_calibration(&mut self, c: &[f32; 6]) { let _ = crate::config::write_block(crate::config::ACCELEROMETER_CALIBRATION, c); }
-    fn signal_event(&mut self, code: u32) { unsafe { LAST_EVENT = code; EVENT_RING[LOGGER_EVENTS as usize % EVENTS] = code; LOGGER_EVENTS = LOGGER_EVENTS.wrapping_add(1); } }
+    fn signal_event(&mut self, code: u32) { signal_event(code); }
     fn system_state(&self) -> u32 { unsafe { core::ptr::read_volatile(&raw const system_state) } }
     fn set_state(&mut self, mask: u32) { unsafe { let p = &raw mut system_state; core::ptr::write_volatile(p, core::ptr::read_volatile(p) | mask); } }
     fn clear_state(&mut self, mask: u32) { unsafe { let p = &raw mut system_state; core::ptr::write_volatile(p, core::ptr::read_volatile(p) & !mask); } }
 }
 
 static mut ORG: MaybeUninit<Organizer<FwHost>> = MaybeUninit::uninit();
-static mut STATE: Cycle = Cycle { have_first_fix: false, gnss_watchdog: 0, sync10: 10, gnss_type: 1 };
-/// `gnss_type`: beim Start gerundeter Empfaengertyp; der Rohwert (z. B. 1.4) entschied sonst anders als der Navigator
-struct Cycle { have_first_fix: bool, gnss_watchdog: u32, sync10: u32, gnss_type: u32 }
+static mut STATE: Cycle = Cycle { have_first_fix: false, gnss_watchdog: None, sync10: 10, receiver: Receiver::M9n };
+/// `receiver`: beim Start gerundeter Empfaengertyp; der Rohwert (z. B. 1.4) entschied sonst anders als der Navigator
+struct Cycle { have_first_fix: bool, gnss_watchdog: Option<Watchdog>, sync10: u32, receiver: Receiver }
 
 fn f32_at(b: &[u8; 72], o: usize) -> f32 { f32::from_le_bytes([b[o], b[o + 1], b[o + 2], b[o + 3]]) }
 fn f64_at(b: &[u8; 72], o: usize) -> f64 { let mut a = [0u8; 8]; a.copy_from_slice(&b[o..o + 8]); f64::from_le_bytes(a) }
@@ -168,13 +172,14 @@ pub fn init_before() {
     report_horizon_availability();
     let o = org();
     o.initialize_before_measurement();
-    let t = gnss_type(gnss_cfg());
-    unsafe { STATE.gnss_type = t; }
-    o.navigator.set_gnss_type(GnssType::from_index(t));
+    let r = Receiver::from_config(gnss_cfg());
+    unsafe { STATE.receiver = r; }
+    o.navigator.set_gnss_type(GnssType::from_index(r as u32));
 }
 /// Nach der 1-s-Wartezeit
 pub fn init_after() {
     unsafe { (*(&raw mut coordinates)).0[43] = 0; GNSS_new_data_ready = 0; }   // GNSS.clear_sat_fix_type
+    crate::gnss::clear_fix();
     larus_replay_init();
     let c = coords(); let m = meas();
     org().initialize_after_first_measurement(&c, &m);
@@ -267,36 +272,48 @@ fn report(d: &StateVector) {
     for i in 0..3 { put(d.nav_induction[i]); }
 }
 
+fn configuration_changed() {
+    report_horizon_availability();
+    unsafe { write_configuration_data_now = true; }
+}
+
 /// Ein 100-Hz-Zyklus (Rumpf der Hauptschleife des Communicators)
 pub fn cycle() {
     larus_replay_cycle();
     let st = unsafe { &mut *(&raw mut STATE) };
     let o = org();
     let new_data = unsafe { let p = &raw mut GNSS_new_data_ready; let v = core::ptr::read_volatile(p) != 0; core::ptr::write_volatile(p, 0); v };
-    if new_data {
-        sys_set(GNSS_AVAILABLE);
+    let w = st.gnss_watchdog.get_or_insert_with(Watchdog::default).cycle(new_data, st.receiver);
+    sys_set(w.set_state);
+    if w.clear_fix { unsafe { (*(&raw mut coordinates)).0[43] = 0; } crate::gnss::clear_fix(); }
+    sys_clear(w.clear_state);
+    if w.update_navigator { let c = coords(); o.update_gnss_data(&c); }
+    if new_data && !st.have_first_fix {
         let c = coords();
-        o.update_gnss_data(&c);
-        if st.gnss_type > 1 && st.gnss_type != 3 { sys_set(D_GNSS_AVAILABLE); }
-        if !st.have_first_fix && (c.c.sat_fix_type & 1) != 0 {
+        if (c.c.sat_fix_type & 1) != 0 {
             st.have_first_fix = true;
             o.update_magnetic_induction_data(c.latitude, c.longitude);
             report_horizon_availability();
         }
-        st.gnss_watchdog = 0;
-    } else if st.gnss_watchdog < 20 {
-        st.gnss_watchdog += 1;
-    } else {
-        unsafe { (*(&raw mut coordinates)).0[43] = 0; }
-        sys_clear(GNSS_AVAILABLE | D_GNSS_AVAILABLE);
-        if st.gnss_watchdog < 100 { st.gnss_watchdog += 1; if st.gnss_watchdog == 100 { let c = coords(); o.update_gnss_data(&c); } }
     }
     let m = meas();
     o.on_new_pressure_data(m.static_pressure, m.pitot_pressure);
     let xm = unsafe { Float3Vector::new(*(&raw const external_magnetometer)) };
     let sys = unsafe { core::ptr::read_volatile(&raw const system_state) };
     larus_update_at_100_Hz(o as *mut _, &m as *const _, sys, &xm as *const _);
-    o.manage_attitude_setup_in_progress(&m.acc);
+
+    // externe Befehle, hoechstens einer je Zyklus
+    if let Some(command) = unsafe { crate::cmd::COMMANDS.receive() } {
+        signal_event(larus_cmd::command_event(command));
+        if o.on_command(Command::from_index(command as u32), &coords(), &m) { configuration_changed(); }
+    }
+    // neue Einbauwinkel: nicht im Flug, die Merke wartet bis zur Landung
+    if !crate::cmd::airborne() && unsafe { core::mem::take(&mut crate::cmd::ORIENTATION_CHANGED) } {
+        o.initialize_before_measurement();
+        o.initialize_after_first_measurement(&coords(), &m);
+        configuration_changed();
+    }
+    if o.manage_attitude_setup_in_progress(&m.acc) { configuration_changed(); }
     calculate_compass(o);
     st.sync10 -= 1;
     if st.sync10 == 0 {

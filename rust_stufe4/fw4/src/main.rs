@@ -4,6 +4,7 @@
 extern crate alloc;
 
 mod adc;
+mod cmd;
 mod comm;
 mod nmea_out;
 mod can_out;
@@ -38,10 +39,10 @@ pub const PITOT_SENSOR_AVAILABLE: u32 = 0x200;
 #[no_mangle] pub static mut RESTARTS: u32 = 0;
 static mut MS_STATIC: ms5611::Ms5611 = ms5611::Ms5611::new();
 
-/// Aus allen Warteschleifen aufgerufen: GNSS-Empfang und NMEA laufen weiter, waehrend ein Sensor neu startet
+/// Aus allen Warteschleifen aufgerufen: GNSS-Empfang, Befehle und NMEA laufen weiter, waehrend ein Sensor neu startet
 /// (in der C++-Firmware eigene Aufgaben). Vor `SERVICES` ohne Wirkung.
 pub fn background() {
-    if unsafe { SERVICES } { gnss::poll(); nmea_out::service(); }
+    if unsafe { SERVICES } { gnss::poll(); cmd::service(); nmea_out::service(); }
 }
 static mut SERVICES: bool = false;
 
@@ -111,7 +112,7 @@ fn main() -> ! {
     adc::init();
     nmea_out::init();
     if !can_out::start() { hw::puts("CAN startet nicht\r\n"); }
-    gnss::init();
+    gnss::init(comm::receiver());
     unsafe { SERVICES = true; }
     #[cfg(feature = "usb")]
     usb::init();
@@ -153,6 +154,7 @@ fn main() -> ! {
                 CYCLES += 1;
             }
             gnss::poll();
+            cmd::service();
             // Organizer/Navigator: nach 1 s stabiler Messung starten (wie communicator_runnable)
             unsafe {
                 if CYCLES == 100 { comm::init_after(); nmea_out::start(); }

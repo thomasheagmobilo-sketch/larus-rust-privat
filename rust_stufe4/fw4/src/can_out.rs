@@ -5,6 +5,7 @@
 #![allow(static_mut_refs)]
 use crate::hw::{gpio_af, millis, modify, rd, wr, GPIOD, RCC_APB1ENR};
 use core::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use larus_cmd::{CanFrame, Fifo};
 use stm32_metapac::Interrupt;
 
 pub const CAN1: u32 = 0x4000_6400;
@@ -151,6 +152,22 @@ const RQCP: u32 = 1 | (1 << 8) | (1 << 16);
 /// CAN_IER_EWGIE | EPVIE | BOFIE | LECIE | ERRIE
 const ERROR_IRQS: u32 = (1 << 8) | (1 << 9) | (1 << 10) | (1 << 11) | (1 << 15);
 
+// ---- Empfang ----
+/// C++: RX_queue mit 40 Plaetzen (candriver.cpp)
+pub const RX_QUEUE: usize = 40;
+static mut RX: Fifo<CanFrame, RX_QUEUE> = Fifo::new();
+#[no_mangle] pub static mut CAN_RX_DROPPED: u32 = 0;
+const FMPIE0: u32 = 1 << 1;
+/// nur die Rahmen, die CAN_listener.cpp abonniert (CAN_distributor.cpp)
+#[no_mangle]
+pub extern "C" fn CAN1_RX0() {
+    while let Some((id, dlc, data)) = recv(CAN1) {
+        if (id & 0x40F) != 0x402 && id != 0x070 { continue; }
+        unsafe { if !RX.send(CanFrame { id, dlc: dlc as u16, data }) { CAN_RX_DROPPED += 1; } }
+    }
+}
+pub fn take() -> Option<CanFrame> { cortex_m::interrupt::free(|_| unsafe { RX.receive() }) }
+
 /// Betrieb starten (auch nach einem Busfehler): Filter, Interrupts, leere Warteschlange
 pub fn start() -> bool {
     LOCKED.store(true, Ordering::Relaxed);
@@ -159,8 +176,9 @@ pub fn start() -> bool {
     wr(CAN1 + 4, 1 << 2);                                  // MSR.ERRI loeschen
     // erst freigeben, dann die Interrupts: ein sofortiger Busfehler setzt LOCKED im Interrupt, und das darf hier nicht ueberschrieben werden
     LOCKED.store(false, Ordering::SeqCst);
-    wr(IER, ERROR_IRQS);
+    wr(IER, ERROR_IRQS | FMPIE0);
     unsafe {
+        cortex_m::peripheral::NVIC::unmask(Interrupt::CAN1_RX0);
         cortex_m::peripheral::NVIC::unmask(Interrupt::CAN1_TX);
         cortex_m::peripheral::NVIC::unmask(Interrupt::CAN1_SCE);
     }
@@ -185,7 +203,7 @@ unsafe fn refill() {
     modify(IER, TMEIE, 0);
 }
 /// Nach einem Busfehler wird wie im Original verworfen (gezaehlt), bis der Bus neu anlaeuft
-fn enqueue(id: u16, dlc: u8, d: &[u8; 8]) {
+pub fn enqueue(id: u16, dlc: u8, d: &[u8; 8]) {
     cortex_m::interrupt::free(|_| unsafe {
         let next = (TX.head + 1) % QUEUE;
         if LOCKED.load(Ordering::Relaxed) || next == TX.tail { CAN_DROPPED += 1; return; }

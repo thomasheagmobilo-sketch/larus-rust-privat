@@ -18,7 +18,7 @@ const MAX_WRITE_ATTEMPTS: u32 = 2;
 #[derive(Clone, Copy)]
 pub struct CrashDump {
     pub magic: u32,
-    pub kind: u32,       // 1 HardFault, 2 Panic, 3 Watchdog-Fruehwarnung, 4 IWDG-Reset (Haenger)
+    pub kind: u32,       // 1 HardFault, 2 Panic, 3 Watchdog-Fruehwarnung, 4 IWDG-Reset (Haenger), 5 gewollter Neustart (CAN)
     pub regs: [u32; 8],  // r0 r1 r2 r3 r12 lr pc xpsr
     pub sp: u32,
     pub cfsr: u32, pub hfsr: u32, pub mmfar: u32, pub bfar: u32,
@@ -41,7 +41,7 @@ impl CrashDump {
     pub fn source(&self) -> &str {
         match self.kind {
             1 => "HardFault",
-            2 => { let n = self.file.iter().position(|&c| c == 0).unwrap_or(FILE_LEN); core::str::from_utf8(&self.file[..n]).unwrap_or("?") }
+            2 | 5 => { let n = self.file.iter().position(|&c| c == 0).unwrap_or(FILE_LEN); core::str::from_utf8(&self.file[..n]).unwrap_or("?") }
             3 => "WATCHDOG",
             4 => "IWDG",
             _ => "?",
@@ -162,6 +162,13 @@ pub fn store_panic(file: &str, line: u32) {
     let mut d = blank(); d.kind = 2; d.info = line; d.ipsr = ipsr(); d.set_file(file);
     d.regs[5] = cortex_m::register::pc::read();
     store(d);
+}
+
+/// Neustart auf Verlangen (C++: `user_initiated_reset` + ASSERT): der Bericht wird ein *.REBOOT
+pub fn user_reset(file: &str, line: u32) -> ! {
+    let mut d = blank(); d.kind = 5; d.info = line; d.ipsr = ipsr(); d.set_file(file);
+    store(d);
+    cortex_m::peripheral::SCB::sys_reset();
 }
 
 /// Selbsttest (Feature crashtest): Watchdog bedienen, nach 3 s den ueber CRASH_TRIGGER gewaehlten Fehler ausloesen

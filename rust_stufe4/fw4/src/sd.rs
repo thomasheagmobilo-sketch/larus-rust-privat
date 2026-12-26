@@ -160,17 +160,10 @@ fn wait_tran() -> bool {
     if !unsafe { READY } { let _ = init(); }
     disk_status(p)
 }
-/// Zeitstempel der Dateien (UTC vom GNSS). Vor dem ersten Fix 1.1.1980 (kleinstes FAT-Datum), danach die letzte bekannte Zeit.
+/// Zeitstempel der Dateien: `FAT_time` des letzten PVT-Satzes (fatfs.cpp). Vorher 1.1.1980 (kleinstes FAT-Datum).
 #[no_mangle] pub extern "C" fn get_fattime() -> u32 {
-    static mut LAST: u32 = (1 << 21) | (1 << 16);
-    let b = unsafe { &(*(&raw const crate::comm::coordinates)).0 };
-    let v = |k: usize| b[k] as u32;
-    unsafe {
-        if v(43) & 1 != 0 && v(37) >= 1 && v(37) <= 12 && v(38) >= 1 {
-            LAST = ((2000 + v(36) - 1980) << 25) | (v(37) << 21) | (v(38) << 16) | (v(39) << 11) | (v(40) << 5) | (v(41) >> 1);
-        }
-        LAST
-    }
+    let t = crate::gnss::FAT_TIME.load(core::sync::atomic::Ordering::Relaxed);
+    if t != 0 { t } else { (1 << 21) | (1 << 16) }
 }
 #[no_mangle] pub unsafe extern "C" fn disk_read(_p: u8, buf: *mut u8, sector: u32, count: u32) -> i32 {
     if !READY { return 3; }

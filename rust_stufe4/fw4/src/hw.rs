@@ -27,7 +27,7 @@ static MS: AtomicU32 = AtomicU32::new(0);
 pub fn millis() -> u32 { MS.load(Ordering::Relaxed) }
 
 #[cortex_m_rt::exception]
-fn SysTick() { MS.fetch_add(1, Ordering::Relaxed); }
+fn SysTick() { MS.fetch_add(1, Ordering::Relaxed); crate::gnss::tick(); }
 
 /// Mikrosekunden seit Start (SysTick-Zaehler; laeuft nach 71 min ueber, nur Differenzen benutzen)
 pub fn micros() -> u32 {

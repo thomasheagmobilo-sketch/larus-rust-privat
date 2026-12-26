@@ -11,6 +11,8 @@ cortex-m-rt = "0.7"
 libm = "0.2"
 larus_eeprom = { path = "../larus_eeprom" }
 larus_update = { path = "../larus_update" }
+larus_cmd = { path = "../larus_cmd" }
+larus_gnss = { path = "../larus_gnss" }
 synopsys-usb-otg = { version = "0.4", features = ["cortex-m", "fs"], optional = true }
 usb-device = { version = "0.3", optional = true }
 usbd-serial = { version = "0.2", optional = true }

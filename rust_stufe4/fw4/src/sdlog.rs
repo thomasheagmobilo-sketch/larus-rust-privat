@@ -106,6 +106,7 @@ pub fn crash_text(d: &CrashDump, time_known: bool, hw_id: u32, out: &mut [u8; 76
     let mut x = Txt { b: [0; 768], n: 0 };
     x.s("Firmware: "); x.s(FW_STRING); x.nl();
     x.s("Time:     "); x.s(if time_known { "GNSS" } else { "unknown" }); x.nl();
+    if d.kind == 5 { x.s("Reboot:   "); x.s(larus_cmd::RESET_REASON); x.nl(); }
     x.s("Hardware: "); x.x(hw_id); x.nl();
     x.s(d.source()); x.s(" Line: "); x.dec(d.info); x.nl();
     x.s("Task:     "); x.s("main"); x.nl();
@@ -120,9 +121,9 @@ pub fn crash_text(d: &CrashDump, time_known: bool, hw_id: u32, out: &mut [u8; 76
     x.line("HardFS:   ", d.hfsr);
     out[..x.n].copy_from_slice(&x.b[..x.n]); x.n
 }
-/// schreibt <Zeit>.CRASHDUMP; Rueckgabe 0 = ok
+/// schreibt <Zeit>.CRASHDUMP bzw. .REBOOT; Rueckgabe 0 = ok
 pub fn write_crash_report(d: &CrashDump, time: u32, hw_id: u32) -> i32 {
-    let mut name = [0u8; 40]; format_time(&mut name, time, ".CRASHDUMP");
+    let mut name = [0u8; 40]; format_time(&mut name, time, if d.kind == 5 { ".REBOOT" } else { ".CRASHDUMP" });
     let mut buf = [0u8; 768]; let n = crash_text(d, time != 0, hw_id, &mut buf);
     unsafe { larus_file_put(name.as_ptr(), buf.as_ptr(), n as u32) }
 }

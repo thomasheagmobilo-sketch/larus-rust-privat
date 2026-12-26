@@ -121,7 +121,9 @@ dependencies = [
  "cortex-m",
  "cortex-m-rt",
  "larus_algo",
+ "larus_cmd",
  "larus_eeprom",
+ "larus_gnss",
  "larus_update",
  "libm",
  "stm32-metapac",
@@ -157,7 +159,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "larus_cmd"
+version = "0.1.0"
+
+[[package]]
 name = "larus_eeprom"
+version = "0.1.0"
+
+[[package]]
+name = "larus_gnss"
 version = "0.1.0"
 
 [[package]]
