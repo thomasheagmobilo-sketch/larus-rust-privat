@@ -3,7 +3,7 @@
 //! Hier ruft der Kartentreiber `poll` auf, solange die Karte beschaeftigt ist (sd.rs): ein langsamer Kartenzugriff haelt die
 //! Messung nicht an. Das ist kein Interrupt, der Zyklus laeuft nur an diesen festen Stellen. Er greift selbst nie auf die Karte zu.
 #![allow(static_mut_refs)]
-use crate::{adc, can_out, cmd, comm, gnss, hw, mti, ms5611, nmea_out, panel, pitot};
+use crate::{adc, bluetooth, can_out, cmd, comm, gnss, hw, mti, ms5611, nmea_out, panel, pitot};
 use crate::{state_clear, state_set, CYCLES, MS5611_STATIC_AVAILABLE, MTI_SENSOR_AVAILABLE, PITOT_SENSOR_AVAILABLE};
 use core::sync::atomic::Ordering;
 
@@ -74,8 +74,9 @@ unsafe fn cycle() {
     CYCLES += 1;
     gnss::poll();
     cmd::service();
+    bluetooth::service();
     // Organizer/Navigator: nach 1 s stabiler Messung starten (wie communicator_runnable)
-    if CYCLES == 100 { comm::init_after(); nmea_out::start(); }
+    if CYCLES == 100 { comm::init_after(); nmea_out::start(); bluetooth::start(); }
     if CYCLES > 100 {
         #[cfg(feature = "sd")]
         let new_gnss = comm::GNSS_new_data_ready != 0;

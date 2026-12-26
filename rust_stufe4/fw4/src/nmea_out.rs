@@ -90,6 +90,8 @@ fn busy() -> bool { unsafe { (0..2).any(|k| core::ptr::read_volatile(&raw const 
 fn send(l: &[u8]) {
     #[cfg(feature = "usb")] crate::usb::write(l);
     if l.is_empty() || l.len() > BLOCK { return; }
+    // Bluetooth auch dann, wenn USART1/2 noch belegt sind (NMEA_Output.cpp)
+    crate::bluetooth::transmit(l);
     if busy() { unsafe { NMEA_BUSY += 1; } return; }
     cortex_m::interrupt::free(|_| unsafe {
         OUT[..l.len()].copy_from_slice(l);

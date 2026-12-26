@@ -1,6 +1,6 @@
 //! Grundausstattung: Register-Zugriff, Takt (168 MHz), SysTick-Millisekunden, GPIO, Debug-UART (USART6).
 use core::ptr::{read_volatile, write_volatile};
-use core::sync::atomic::{AtomicU32, Ordering};
+use core::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use cortex_m::peripheral::syst::SystClkSource;
 
 #[inline(always)] pub fn rd(a: u32) -> u32 { unsafe { read_volatile(a as *const u32) } }
@@ -109,7 +109,18 @@ pub fn debug_init() {
     wr(USART6 + 8, 84_000_000 / 115_200);
     wr(USART6 + 0xC, (1 << 13) | (1 << 3));
 }
+/// Gesetzt, solange der Bluetooth-Treiber die Schnittstelle braucht (bluetooth.rs): Text faellt dann weg
+static MUTE: AtomicBool = AtomicBool::new(false);
+pub fn debug_mute(on: bool) { MUTE.store(on, Ordering::SeqCst); }
+/// Absturz: die Schnittstelle sofort zurueckholen (DMA2 Strom 7 aus, Debug-Einstellungen)
+pub fn debug_take() {
+    wr(0x4002_6400 + 0x10 + 7 * 0x18, 0);
+    wr(USART6 + 0x14, 0);
+    debug_init();
+    debug_mute(false);
+}
 pub fn putc(c: u8) {
+    if MUTE.load(Ordering::SeqCst) { return; }
     let mut n = 0u32;
     while rd(USART6) & (1 << 7) == 0 { n += 1; if n > 100_000 { return; } }
     wr(USART6 + 4, c as u32);
