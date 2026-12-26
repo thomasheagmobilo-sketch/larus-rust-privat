@@ -102,6 +102,8 @@ jobs:
           F=0
           $L 2>&1 | tee -a ../ergebnis/mutanten_stufe3_${{ matrix.shard }}.txt || F=1
           if [ ${{ matrix.shard }} = 1 ]; then ./mut_client.sh 10 2>&1 | tee -a ../ergebnis/mutanten_stufe3_1.txt || F=1; fi
+          # auch ohne Anmeldung sichtbar (Anmerkungen des Laufs)
+          grep -hE "MUSTER FEHLT|BAUFEHLER|Baufehler|^FEHLER" ../ergebnis/mutanten_stufe3_*.txt | head -8 | sed "s/^/::error title=Mutanten::/" || true
           exit $F
       - uses: actions/upload-artifact@v4
         if: always()

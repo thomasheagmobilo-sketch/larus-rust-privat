@@ -26,7 +26,7 @@ if let Some(h) = n.accept() { n.stop(h); }|||
 if !self.clients[i].connected(n) || !self.clients[i].open { continue; }|||if !self.clients[i].connected(n) { continue; }
 let mut to_send = self.count.min(CAN_MAX_SEND);|||let mut to_send = self.count.min(CAN_MAX_SEND - 1);
 if self.send_hold { to_send = 0; }|||
-response.rejected as usize <= to_send|||response.rejected as usize < to_send
+response.rejected as usize <= to_send|||(response.rejected as usize) < to_send
 self.send_hold_until_ms = link.hal.millis().wrapping_add(POLL_INTERVAL_MS);|||self.send_hold_until_ms = link.hal.millis();
 if peer && self.clients[i].out.is_empty() && self.clients[i].available(n) == 0|||if peer && self.clients[i].out.is_empty()
 if (now.wrapping_sub(self.link_retry_at_ms) as i32) < 0 { self.count = 0; return; }|||if (now.wrapping_sub(self.link_retry_at_ms) as i32) < 0 { return; }

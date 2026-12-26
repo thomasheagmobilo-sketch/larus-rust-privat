@@ -179,7 +179,9 @@ zyklus)
   sed -i 's/auswertung.installieren(monitor)/auswertung.installieren(monitor); import replay; replay.installieren(monitor)/; s/auswertung.bericht(monitor)/auswertung.bericht(monitor); import replay; replay.bericht()/' gesamt.resc
   sed -i "s|^RENODE=.*|RENODE=$RENODE|" lauf.sh
   bash sd/make_image.sh sd/sdkarte.img >/dev/null; bash ci/ereignis_symbole.sh >/dev/null; arm-none-eabi-nm firmware/larus.elf > symbole.nm   # ohne -C: replay.py braucht die Namen ohne Leerzeichen
-  REPLAY_MODE=rec REPLAY_FILE=$OUT/cpp.rec LARUS_ELF=$SIM/firmware/larus.elf timeout 2400 bash lauf.sh cpprec $SEK "" fluege_sensor/synthetisch_sensoren.csv
+  REPLAY_MODE=rec REPLAY_FILE=$OUT/cpp.rec LARUS_ELF=$SIM/firmware/larus.elf timeout 2400 bash lauf.sh cpprec $SEK "" fluege_sensor/synthetisch_sensoren.csv; rc=$?
+  # eine abgelaufene Frist sieht sonst nur wie "zu wenige Zyklen" aus
+  chk "C++-Aufzeichnung in der Frist (Ausgang $rc, ${SECONDS} s)" $rc
   cp laeufe/cpprec.log $OUT/; ls -l $OUT/cpp.rec
   cd $R4
   ELF=$OUT/replay.elf; export NM_FILE=$OUT/replay.nm; arm-none-eabi-nm $ELF > $NM_FILE
@@ -187,7 +189,8 @@ zyklus)
   EXTRA="python \"import sys; sys.path.insert(0,'$R4/sim'); import replay_rs; replay_rs.installieren(monitor)\""
   POST="python \"import replay_rs; replay_rs.bericht()\"
 $(for s in CYCLES STACK_USED_MAX; do printf 'echo "SYM %s"\nsysbus ReadDoubleWord %s\n' $s $(sym $s); done)"
-  LIMIT=2400; run rsplay $((SEK+3))
+  T0=$SECONDS; LIMIT=2400; run rsplay $((SEK+3)); d=$((SECONDS-T0))
+  [ $d -lt $LIMIT ]; chk "Rust-Wiedergabe in der Frist ($d s)" $?
   grep -E -A1 "^SYM|REPLAY" $OUT/rsplay.log
   streng="--mindestens $((SEK * 100 - 100))"; [ $SEK -ge 400 ] && streng="$streng --kreisflug"
   python3 sim/svcmp.py $OUT/cpp.rec $OUT/cpp.rec.rs.play $streng > $OUT/zyklus.txt; e=$?; cat $OUT/zyklus.txt
