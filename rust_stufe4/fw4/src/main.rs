@@ -4,6 +4,7 @@
 extern crate alloc;
 
 mod adc;
+mod bluetooth;
 mod cmd;
 mod comm;
 mod nmea_out;
@@ -49,6 +50,7 @@ pub fn background() {
     if unsafe { SERVICES } {
         gnss::poll(); cmd::service(); nmea_out::service();
         panel::service();
+        bluetooth::service();
         #[cfg(feature = "sd")]
         link::service();
     }
@@ -60,6 +62,7 @@ fn state_clear(m: u32) { unsafe { comm::system_state &= !m; } }
 
 #[panic_handler]
 fn panic(info: &PanicInfo) -> ! {
+    hw::debug_take();
     hw::puts("PANIC\r\n");
     let (file, line) = info.location().map(|l| (l.file(), l.line())).unwrap_or(("?", 0));
     crash::store_panic(file, line);
@@ -71,6 +74,7 @@ fn main() -> ! {
     let mut core = cortex_m::Peripherals::take().unwrap();
     hw::clock_init(&mut core.SYST);
     hw::gpio_clock_all();
+    bluetooth::hold_reset();
     hw::debug_init();
     hw::puts("LARUS-RS fw4 start\r\n");
     #[cfg(feature = "updatetest")]
@@ -171,9 +175,10 @@ fn main() -> ! {
             }
             gnss::poll();
             cmd::service();
+            bluetooth::service();
             // Organizer/Navigator: nach 1 s stabiler Messung starten (wie communicator_runnable)
             unsafe {
-                if CYCLES == 100 { comm::init_after(); nmea_out::start(); }
+                if CYCLES == 100 { comm::init_after(); nmea_out::start(); bluetooth::start(); }
                 if CYCLES > 100 {
                     #[cfg(feature = "sd")]
                     let new_gnss = comm::GNSS_new_data_ready != 0;
