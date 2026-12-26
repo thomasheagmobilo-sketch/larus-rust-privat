@@ -20,7 +20,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "larus_cmd"
+version = "0.1.0"
+
+[[package]]
 name = "larus_eeprom"
+version = "0.1.0"
+
+[[package]]
+name = "larus_gnss"
+version = "0.1.0"
+
+[[package]]
+name = "larus_link"
 version = "0.1.0"
 
 [[package]]

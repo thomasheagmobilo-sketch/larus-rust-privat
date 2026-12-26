@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["larus_eeprom", "larus_update", "host"]
+members = ["larus_eeprom", "larus_update", "larus_cmd", "larus_gnss", "larus_link", "host"]
 [profile.release]
 opt-level = "s"
 lto = "fat"
