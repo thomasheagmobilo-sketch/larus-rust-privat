@@ -72,7 +72,12 @@ Bis dahin ist die Dichtemessung nur in den Einzeltests der Stufe 0 gegen C++ ver
 Lauf 51952088618 (alle drei Korrekturen, 14:24 bis 15:15): 60111 Zyklen ohne Absturz verglichen, Luftdichte, TAS, Wind und Vario bitgleich.
 Rot blieb er wegen der Druckhöhe in 2 Zyklen. Wahrscheinliche Ursache: der Aufrufer lädt den Druck vor dem Sprung nach `on_new_pressure_data`,
 aufgezeichnet wurde er erst am Eingang; dazwischen kann die Druckaufgabe laufen. Jetzt werden die tatsächlich übergebenen Werte
-aufgezeichnet und die Fälle mit Zyklusnummer gezählt (`argument_aelter`). Bestätigung durch den nächsten Lauf steht aus.
+aufgezeichnet und die Fälle mit Zyklusnummer gezählt (`argument_aelter`).
+
+Lauf 51962501457 (2bdc675, mit dieser Änderung): grün. 60111 Zyklen, keine Abweichung. `argument_aelter=1` (Zyklus 36614): der Fall kam vor und
+wird jetzt richtig aufgezeichnet. Erwartet waren 2 Fälle wie im Lauf davor; der Zeitpunkt der Druckaufgabe wechselt zwischen den Läufen, deshalb ist
+die Erklärung gut gestützt, der zweite Fall des alten Laufs aber nicht einzeln nachgewiesen. Der Lauf prüfte den Stand vor den neuen Teilen
+(Befehle, Verbindung, Update, Bluetooth, entkoppelte Messung).
 
 Außerdem war der Nachtlauf vom 23. bis 26.12. rot: ein Mutant war kein gültiges Rust (`as usize <`). Behoben in `dbcaffe`, Nachtlauf steht aus.
 
