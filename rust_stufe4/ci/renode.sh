@@ -125,7 +125,7 @@ gesamt|crash|haenger|stoerung|langsam)
   fi
   [ $1 = gesamt ] && { printf 'VORHER-LOG, darf nicht ueberschrieben werden\n' > $OUT/vorher.lrsx; mcopy -o -i $IMG $OUT/vorher.lrsx ::logger/$VORHER; }
   # Der simulierte Empfaenger sendet erst 3 s nach dem Start; bis dahin laeuft die 250-ms-Frist zu Recht ab. Stand nach 1 s Flug festhalten.
-  [ $1 = gesamt ] && { ELF=$OUT/gesamt.elf; export EREIGNISSE="1:echo \"SYM GNSS_TIMEOUTS_VORLAUF\";1:sysbus ReadDoubleWord $(sym GNSS_TIMEOUTS)"; }
+  [ $1 = gesamt -o $1 = langsam ] && { ELF=$OUT/gesamt.elf; [ $1 = langsam ] && ELF=$OUT/slowcard.elf; export EREIGNISSE="1:echo \"SYM GNSS_TIMEOUTS_VORLAUF\";1:sysbus ReadDoubleWord $(sym GNSS_TIMEOUTS)"; }
   ELF=$OUT/gesamt.elf; [ $1 = crash ] && ELF=$OUT/crashinject.elf; [ $1 = haenger ] && ELF=$OUT/hanginject.elf; [ $1 = langsam ] && ELF=$OUT/slowcard.elf
   export NM_FILE=$OUT/$1.nm; arm-none-eabi-nm $ELF > $NM_FILE
   SYMS="CYCLES RESTARTS STACK_USED_MAX STACK_FREE_MIN SDLOG_BYTES SDLOG_ERRORS SDLOG_MAX_MS CAN_SENT CAN_DROPPED CAN_QUEUE_PEAK CAN_BUS_ERRORS NMEA_BUSY COMPASS_CALCULATIONS CFG_WRITES CFG_WRITE_ERRORS ARENA_PEAK LAST_CRASH_KIND GNSS_ERRORS GNSS_TIMEOUTS SDLOG_FILES SD_RETRIES CYCLES_NESTED IMU_MISSED SDLOG_OVERRUNS SDLOG_RING_PEAK"
@@ -187,7 +187,7 @@ machine LoadPlatformDescription @$SIM/gnss/gnss_ergaenzung.repl"
   r=$(val RESTARTS $W); [ "${r:-0}" = 1 ]; chk "kein IMU-Ausfall (${r:-?} Anlauf)" $?
   for z in CAN_BUS_ERRORS GNSS_ERRORS CFG_WRITE_ERRORS SD_RETRIES SDLOG_OVERRUNS IMU_MISSED; do k=$(val $z $W); [ "${k:-1}" = 0 ]; chk "$z = ${k:-?}" $?; done
   # nur vor dem ersten Rahmen (hoechstens 3 s / 250 ms), danach keine einzige; nach einem Absturz zaehlt der Neustart von 0
-  k=$(val GNSS_TIMEOUTS $W); v=0; [ $1 = gesamt ] && v=$(val GNSS_TIMEOUTS_VORLAUF $W)
+  k=$(val GNSS_TIMEOUTS $W); v=0; [ $1 != crash ] && v=$(val GNSS_TIMEOUTS_VORLAUF $W)
   [ -n "$k" ] && [ "$k" = "$v" ] && [ "$v" -le 12 ]; chk "GNSS_TIMEOUTS nach dem ersten Rahmen: $(( ${k:-99} - ${v:-0} )) (vorher ${v:-?})" $?
   s=$(val SDLOG_BYTES $W); [ "${s:-0}" -gt 100000 ]; chk "Log waechst (${s:-0} Byte)" $?
   e=$(val SDLOG_ERRORS $W); [ "${e:-1}" = 0 ]; chk "keine Schreibfehler" $?

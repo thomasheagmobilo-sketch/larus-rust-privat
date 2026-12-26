@@ -12,9 +12,36 @@ def sym():
         if len(t) == 3: S[t[2]] = int(t[0], 16)
     return S
 
+# Renodes DMA kennt kein Halbzeit-Merkbit: gnss_feed.py pulst nur die Interrupt-Leitung. Hier wird HTIF1 (DMA1 LISR Bit 10) nachgebildet:
+# gesetzt, sobald die Haelfte der Uebertragung da ist, geloescht durch LIFCR, neu moeglich nach dem naechsten Laden von NDTR.
+LISR, LIFCR, S1NDTR, HTIF1 = 0x00, 0x08, 0x2C, 1 << 10
+def halbzeit_merker(monitor):
+    from System import Func, UInt32, UInt64, Int64
+    bus = monitor.Machine.SystemBus
+    dma = monitor.Machine["sysbus.dma1"]
+    st = {'n': 0, 'geloescht': False}
+    def halb(): return st['n'] and bus.ReadDoubleWord(0x40026000 + S1NDTR) * 2 <= st['n']
+    def lesen(wert, offset):
+        if int(offset) == LISR and not st['geloescht'] and halb(): return UInt32(int(wert) | HTIF1)
+        return wert
+    def schreiben(wert, offset):
+        if int(offset) == S1NDTR:
+            st['n'] = int(wert); st['geloescht'] = False
+        elif int(offset) == LIFCR and int(wert) & HTIF1 and halb(): st['geloescht'] = True
+        return wert
+    fehler = None
+    for typ in (UInt64, Int64):     # je nach Renode-Fassung
+        try:
+            bus.SetHookAfterPeripheralRead[UInt32](dma, Func[UInt32, typ, UInt32](lesen))
+            bus.SetHookBeforePeripheralWrite[UInt32](dma, Func[UInt32, typ, UInt32](schreiben))
+            return
+        except TypeError as e: fehler = e
+    raise fehler
+
 def lauf(monitor, csv, sekunden, vorlauf):
     S = sym()
     gnss_feed.init(monitor)
+    halbzeit_merker(monitor)
     N = gnss_feed.fahren(monitor, csv, 'm9n', sekunden, vorlauf, 0.0, warten=False,
                          ereignisse=gnss_feed.ereignisse_aus_text(os.environ.get('EREIGNISSE')))
     bus = monitor.Machine.SystemBus
