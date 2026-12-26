@@ -26,8 +26,17 @@ fn block(h: &mut [u32; 8], b: &[u8]) {
     for (h, v) in h.iter_mut().zip(v) { *h = h.wrapping_add(v); }
 }
 
-pub fn sha256(data: &[u8]) -> [u8; 32] {
+/// Pruefsumme ueber `prefix` (hoechstens 64 Byte) und `data`
+pub fn sha256(prefix: &[u8], data: &[u8]) -> [u8; 32] {
     let mut h = [0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19];
+    // erster Block: Vorspann, aufgefuellt aus den Daten
+    let total = prefix.len() + data.len();
+    let mut first = [0u8; 128];
+    first[..prefix.len()].copy_from_slice(prefix);
+    let fill = if prefix.is_empty() { 0 } else { (64 - prefix.len()).min(data.len()) };
+    first[prefix.len()..prefix.len() + fill].copy_from_slice(&data[..fill]);
+    let head = prefix.len() + fill;
+    let data = if head == 64 { block(&mut h, &first[..64]); &data[fill..] } else if head > 0 { &first[..head] } else { data };
     let mut it = data.chunks_exact(64);
     for b in &mut it { block(&mut h, b); }
     let r = it.remainder();
@@ -35,7 +44,7 @@ pub fn sha256(data: &[u8]) -> [u8; 32] {
     last[..r.len()].copy_from_slice(r);
     last[r.len()] = 0x80;
     let n = if r.len() < 56 { 64 } else { 128 };
-    last[n - 8..n].copy_from_slice(&(data.len() as u64 * 8).to_be_bytes());
+    last[n - 8..n].copy_from_slice(&(total as u64 * 8).to_be_bytes());
     for b in last[..n].chunks_exact(64) { block(&mut h, b); }
     let mut out = [0u8; 32];
     for (o, h) in out.chunks_exact_mut(4).zip(h) { o.copy_from_slice(&h.to_be_bytes()); }
@@ -45,7 +54,7 @@ pub fn sha256(data: &[u8]) -> [u8; 32] {
 #[cfg(test)]
 mod tests {
     use super::sha256;
-    fn hex(d: &[u8]) -> String { sha256(d).iter().map(|b| format!("{b:02x}")).collect() }
+    fn hex(d: &[u8]) -> String { sha256(b"", d).iter().map(|b| format!("{b:02x}")).collect() }
     /// Werte aus FIPS 180-4 / NIST; der letzte prueft Laengen um die Blockgrenzen (mit sha256sum bestimmt)
     #[test]
     fn bekannte_werte() {
@@ -54,6 +63,10 @@ mod tests {
         assert_eq!(hex(b"abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq"), "248d6a61d20638b8e5c026930c3e6039a33ce45964ff2167f6ecedd419db06c1");
         assert_eq!(hex(&[b'a'; 1_000_000]), "cdc76e5c9914fb9281a1c7e284d73e67f1809a48a497200e046d39ccc7112cd0");
         for (n, want) in LENGTHS { assert_eq!(&hex(&vec![b'x'; n]), want, "{n}"); }
+        for total in 0..300 {
+            let all: Vec<u8> = (0..total as u32).map(|i| i as u8).collect();
+            for cut in 0..=total.min(64) { assert_eq!(sha256(&all[..cut], &all[cut..]), sha256(b"", &all), "{cut} von {total}"); }
+        }
     }
     const LENGTHS: [(usize, &str); 5] = [(55, "d5e285683cd4efc02d021a5c62014694958901005d6f71e89e0989fac77e4072"), (56, "04c26261370ee7541549d16dee320c723e3fd14671e66a099afe0a377c16888e"), (63, "75220b47218278e656f2013bb8f0c455a25eaf01e86c64924e9d48d89776d6f2"), (64, "7ce100971f64e7001e8fe5a51973ecdfe1ced42befe7ee8d5fd6219506b5393c"), (65, "9537c5fdf120482f7d58d25e9ed583f52c02b4e304ea814db1633ad565aed7e9")];
 }

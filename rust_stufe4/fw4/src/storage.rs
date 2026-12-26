@@ -86,9 +86,7 @@ fn uid() -> [u32; 4] { [rd(UID), rd(UID + 4), rd(UID + 8), 0] }
 /// Karte ist (wieder) da: ausstehenden Absturzbericht schreiben, Ordner anlegen
 fn card_ready() {
     if let Some(d) = crate::crash::pending_for_writing() {
-        let c = d.date;
-        let t = if c[7] & 1 != 0 { sdlog::unix_time(c[0], c[1], c[2], c[3], c[4], c[5]) } else { 0 };
-        let rc = sdlog::write_crash_report(&d, t, rd(UID));
+        let rc = sdlog::write_crash_report(&d, crate::crash::Snapshot::load().filter(|_| d.kind != 4).as_ref(), rd(UID));
         // erst loeschen, wenn die Datei auf der Karte steht
         if rc == 0 { crate::crash::written(); }
         puts("CRASHDUMP geschrieben rc="); put_u32(rc as u32); puts("\r\n");

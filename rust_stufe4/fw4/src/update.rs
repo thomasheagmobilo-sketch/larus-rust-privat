@@ -124,6 +124,6 @@ pub fn digest() -> [u8; 32] {
     static mut DIGEST: Option<[u8; 32]> = None;
     unsafe {
         let end = &raw const __sidata as usize + (&raw const __edata as usize - &raw const __sdata as usize);
-        *DIGEST.get_or_insert_with(|| larus_update::sha256::sha256(core::slice::from_raw_parts(core::hint::black_box(0x0800_0000 as *const u8), end - 0x0800_0000)))
+        *DIGEST.get_or_insert_with(|| larus_update::sha256::sha256(b"presently a well-known string\0", core::slice::from_raw_parts(core::hint::black_box(0x0800_0000 as *const u8), end - 0x0800_0000)))
     }
 }

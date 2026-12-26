@@ -20,6 +20,7 @@ mod storage;
 mod link;
 #[cfg(feature = "usb")]
 mod usb;
+mod civil;
 mod crash;
 mod panel;
 mod measure;

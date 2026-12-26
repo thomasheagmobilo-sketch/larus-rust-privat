@@ -18,7 +18,7 @@ const MAX_WRITE_ATTEMPTS: u32 = 2;
 #[derive(Clone, Copy)]
 pub struct CrashDump {
     pub magic: u32,
-    pub kind: u32,       // 1 HardFault, 2 Panic, 3 Watchdog-Fruehwarnung, 4 IWDG-Reset (Haenger), 5 gewollter Neustart (CAN)
+    pub kind: u32,       // 1 HardFault, 2 Panic, 3 Haenger (Waechter im SysTick oder WWDG), 4 IWDG-Reset, 5 gewollter Neustart (CAN)
     pub regs: [u32; 8],  // r0 r1 r2 r3 r12 lr pc xpsr
     pub sp: u32,
     pub cfsr: u32, pub hfsr: u32, pub mmfar: u32, pub bfar: u32,
@@ -26,7 +26,8 @@ pub struct CrashDump {
     pub info: u32,       // Panic: Zeilennummer
     pub ipsr: u32,       // Ausnahme, in der der Fehler behandelt wurde (HardFault: 3)
     pub attempts: u32,   // Starts, die den Bericht zu schreiben begannen
-    pub date: [u8; 8],   // GNSS: Jahr-2000, Monat, Tag, Stunde, Minute, Sekunde, Satelliten, Fix
+    pub time: u32,       // Sekunden seit 1970, benennt die Dateien
+    pub time_source: u32, // 0 unbekannt, 1 GNSS, 2 geschaetzt
     pub file: [u8; FILE_LEN], // Panic: Quelldatei (Ende des Pfads), mit 0 aufgefuellt
     pub check: u32,
 }
@@ -64,6 +65,56 @@ fn checksum(d: &CrashDump) -> u32 {
     for i in 0..(core::mem::size_of::<CrashDump>() / 4 - 1) { s = s.rotate_left(5) ^ unsafe { core::ptr::read(p.add(i)) }; }
     s
 }
+/// Zeit des letzten Berichts: datiert einen Absturz, der ihm vor dem naechsten GNSS-Fix folgt (uSD_helpers.cpp `last_crash_time`)
+#[link_section = ".uninit.LAST_TIME"]
+static mut LAST_TIME: MaybeUninit<[u32; 4]> = MaybeUninit::uninit();   // MAGIC, Zeit, Nummer des Starts, Pruefsumme
+/// Startzaehler; nach dem Einschalten ein Zufallswert, es zaehlt nur der Abstand
+#[link_section = ".uninit.BOOTS"]
+static mut BOOTS: MaybeUninit<u32> = MaybeUninit::uninit();
+fn boots() -> u32 { unsafe { core::ptr::read_volatile(BOOTS.as_ptr()) } }
+
+/// `date_report`: GNSS-Zeit; ohne Fix geschaetzt aus dem vorigen Bericht plus Laufzeit, wenn er aus dem Start direkt davor stammt
+pub fn date_report() -> (u32, u32) {
+    let c = unsafe { &(*(&raw const crate::comm::coordinates)).0 };
+    let l = unsafe { core::ptr::read_volatile(LAST_TIME.as_ptr()) };
+    let sum = |t: u32, n: u32| (t ^ 0x9E37_79B9).rotate_left(7).wrapping_add(n) ^ MAGIC;
+    let (time, source) = if c[43] & 1 != 0 && c[36] != 0 { (crate::civil::unix_time(c[36], c[37], c[38], c[39], c[40], c[41]), 1) }
+        // +1 s: nie derselbe Dateiname wie beim vorigen Bericht
+        else if l[0] == MAGIC && l[3] == sum(l[1], l[2]) && boots().wrapping_sub(l[2]) <= 1 { (l[1] + 1 + crate::hw::millis() / 1000, 2) }
+        else { return (0, 0) };
+    unsafe { core::ptr::write_volatile(LAST_TIME.as_mut_ptr(), [MAGIC, time, boots(), sum(time, boots())]); }
+    (time, source)
+}
+
+const SV: usize = 34;
+/// Messwerte und Rechenzustand beim Absturz (Datei <Zeit>.fNN) und die FPU-Register
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct Snapshot { pub data: [u32; 13 + 18 + 1 + SV], pub fpu: [u32; 32], pub fpscr: u32, sum: u32 }
+#[link_section = ".uninit.SNAPSHOT"]
+static mut SNAPSHOT: MaybeUninit<Snapshot> = MaybeUninit::uninit();
+impl Snapshot {
+    fn sum(&self) -> u32 { self.data.iter().chain(&self.fpu).fold(self.fpscr ^ MAGIC, |s, &w| s.rotate_left(5) ^ w) }
+    fn save() {
+        let mut s = Snapshot { data: [0; 13 + 18 + 1 + SV], fpu: [0; 32], fpscr: 0, sum: 0 };
+        unsafe {
+            core::arch::asm!("vstmia {0}, {{s0-s31}}", "vmrs {1}, fpscr", in(reg) s.fpu.as_mut_ptr(), out(reg) s.fpscr);
+            let words = |p: *const u32, to: &mut [u32]| for (i, w) in to.iter_mut().enumerate() { *w = core::ptr::read_volatile(p.add(i)); };
+            words((&raw const crate::comm::observations).cast(), &mut s.data[..13]);
+            words((&raw const crate::comm::coordinates).cast(), &mut s.data[13..31]);
+            s.data[31] = crate::comm::system_state;
+            words((&raw const crate::comm::state_vector).cast(), &mut s.data[32..]);
+            s.sum = s.sum();
+            core::ptr::write_volatile(SNAPSHOT.as_mut_ptr(), s);
+        }
+    }
+    #[cfg(feature = "sd")]
+    pub fn load() -> Option<Snapshot> {
+        let s = unsafe { core::ptr::read_volatile(SNAPSHOT.as_ptr()) };
+        (s.sum == s.sum()).then_some(s)
+    }
+}
+
 /// noch nicht auf die Karte geschriebener Bericht
 fn pending() -> Option<CrashDump> {
     let d = unsafe { core::ptr::read_volatile(CRASH_DUMP.as_ptr()) };
@@ -75,8 +126,8 @@ fn clear() { unsafe { core::ptr::write_volatile(CRASH_DUMP.as_mut_ptr(), blank()
 fn store(mut d: CrashDump) {
     if pending().is_some() { return; }
     d.ms = crate::hw::millis();
-    let c = unsafe { &(*(&raw const crate::comm::coordinates)).0 };
-    d.date.copy_from_slice(&c[36..44]);
+    (d.time, d.time_source) = date_report();
+    Snapshot::save();
     put(&mut d);
 }
 /// Bericht zum Schreiben holen. Der Versuch wird vorher gezaehlt.
@@ -93,11 +144,12 @@ pub fn written() { clear(); }
 /// `crash_report_pending_unplanned`: Absturz, kein gewollter Neustart (kind 5)
 #[cfg(feature = "sd")]
 pub fn unplanned_pending() -> bool { pending().is_some_and(|d| d.kind != 5) }
-pub const fn blank() -> CrashDump { CrashDump { magic: 0, kind: 0, regs: [0; 8], sp: 0, cfsr: 0, hfsr: 0, mmfar: 0, bfar: 0, ms: 0, info: 0, ipsr: 0, attempts: 0, date: [0; 8], file: [0; FILE_LEN], check: 0 } }
+pub const fn blank() -> CrashDump { CrashDump { magic: 0, kind: 0, regs: [0; 8], sp: 0, cfsr: 0, hfsr: 0, mmfar: 0, bfar: 0, ms: 0, info: 0, ipsr: 0, attempts: 0, time: 0, time_source: 0, file: [0; FILE_LEN], check: 0 } }
 fn ipsr() -> u32 { let v: u32; unsafe { core::arch::asm!("mrs {}, IPSR", out(reg) v, options(nomem, nostack)); } v }
 
 /// Beim Start: Bericht des letzten Absturzes sichern und melden
 pub fn check_previous() {
+    unsafe { core::ptr::write_volatile(BOOTS.as_mut_ptr(), boots().wrapping_add(1)); }
     if let Some(d) = pending() {
         unsafe { LAST_CRASH = d; LAST_CRASH_KIND = d.kind; }
         puts("ABSTURZBERICHT kind="); put_hex(d.kind); puts(" pc="); put_hex(d.regs[6]); puts(" lr="); put_hex(d.regs[5]);
@@ -120,7 +172,7 @@ pub fn trigger() -> u32 { unsafe { core::ptr::read_volatile(CRASH_TRIGGER.as_ptr
 
 /// IWDG starten: Teiler 64, Nachladewert 4095 -> 8,2 s bei LSI 32 kHz (Datenblatt LSI 17..47 kHz: 5,6..15,4 s).
 /// Laenger als das langste gewollte Blockieren der Hauptschleife (Flash-Sektor loeschen max. 2 s, SD-Zeitlimits), dafuer ohne
-/// Fruehwarnung; der Grund des Resets steht beim naechsten Start in RCC_CSR (IWDGRSTF) und wird als Bericht kind=4 gemeldet.
+/// Fruehwarnung (er greift nur, wenn auch der SysTick steht, sonst meldet der Waechter unten); der Grund des Resets steht beim naechsten Start in RCC_CSR (IWDGRSTF) und wird als Bericht kind=4 gemeldet.
 /// Bewusst nicht der WWDG der C++-Firmware: dessen 50-ms-Fenster passt nicht zu den blockierenden SD-/Flash-Zugriffen dieser Schleife.
 pub fn iwdg_start() {
     use crate::hw::IWDG;
@@ -130,7 +182,26 @@ pub fn iwdg_start() {
     wr(IWDG + 8, 0xFFF);      // RLR
     let mut n = 0u32; while rd(IWDG + 0xC) & 3 != 0 { n += 1; if n > 1_000_000 { break; } }
     crate::hw::wdt_feed();
+    unsafe { GUARD = true; }
 }
+
+/// Haenger der Hauptschleife melden, bevor der IWDG ohne Bericht zuschlaegt (C++: Fruehwarnung des WWDG). Laenger als jedes gewollte
+/// Warten: SD-Zugriffe bedienen den Watchdog nach spaetestens 1 s; beim Flash-Loeschen steht auch der SysTick.
+const HANG_MS: u32 = 2000;
+static mut GUARD: bool = false;
+/// Ausnahme-Rahmen: r0 r1 r2 r3 r12 lr pc xpsr
+core::arch::global_asm!(".section .text.SysTick,\"ax\",%progbits", ".global SysTick", ".type SysTick,%function", ".thumb_func",
+    "SysTick:", "mov r0, sp", "b {body}", ".size SysTick, . - SysTick", ".text", body = sym systick);
+unsafe extern "C" fn systick(frame: *const [u32; 8]) {
+    let idle = crate::hw::tick();
+    if GUARD && idle > HANG_MS {
+        let mut d = blank(); d.kind = 3; d.ipsr = ipsr(); d.regs = *frame; d.sp = frame as u32;
+        store(d);
+        cortex_m::peripheral::SCB::sys_reset();
+    }
+    crate::gnss::tick();
+}
+
 
 pub fn wwdg_init() {
     modify(RCC_APB1ENR, 0, 1 << 11);

@@ -43,6 +43,13 @@ lrsx_pruefen() {
   awk -v soll=$2 '/^Saetze/{n++; if ($2 == 0 || $4 != 0 || $7 == 0 || $7 != $9) bad++} END{exit (n >= soll && bad == 0) ? 0 : 1}' $OUT/$1.lrsx.txt
   chk "jede Log-Datei hat Saetze, alle mit Original-CRC gueltig, vollstaendig gelesen ($(grep -c '^Saetze' $OUT/$1.lrsx.txt) Dateien)" $?
 }
+# Absturzbericht auf der Karte: Quelle, Programmstelle ungleich 0, dazu die Messwerte (.f34, 66 Worte)
+bericht_pruefen() {
+  rm -rf $OUT/bericht_$1; mkdir -p $OUT/bericht_$1; mcopy -o -i $IMG "::*.CRASHDUMP" "::*.f34" $OUT/bericht_$1/
+  cat $OUT/bericht_$1/*.CRASHDUMP | tr -d "\r" | tee $OUT/$1.bericht | head -16
+  grep -q "^$2 Line:" $OUT/$1.bericht && grep -q "^PC:       08" $OUT/$1.bericht; chk "CRASHDUMP auf der Karte: $2 mit Programmstelle" $?
+  [ "$(cat $OUT/bericht_$1/*.f34 | wc -c)" = 264 ]; chk "Messwerte zum Absturz (.f34)" $?
+}
 CANHUB='emulation CreateCANHub "canHub"
 connector Connect sysbus.can1 canHub
 connector Connect sysbus.can2 canHub'
@@ -143,9 +150,11 @@ machine LoadPlatformDescription @$SIM/gnss/gnss_ergaenzung.repl"
   W=$OUT/$1.werte
   starts=$(grep -c "LARUS-RS fw4 start" $OUT/$1.txt)
   if [ $1 = haenger ]; then
-    # Endlosschleife ab Zyklus 600 ohne Watchdog-Bedienung: der IWDG muss neu starten
+    # Endlosschleife ab Zyklus 600 ohne Watchdog-Bedienung: der Waechter im SysTick meldet sie nach 2 s und startet neu, der IWDG bleibt Reserve
     grep -q HAENGER $OUT/$1.txt; chk "Haenger eingespeist" $?
-    [ "$starts" -ge 2 ]; chk "IWDG startet nach Haenger neu ($starts Starts)" $?
+    [ "$starts" = 2 ]; chk "genau ein Neustart nach dem Haenger ($starts Starts)" $?
+    grep -q "ABSTURZBERICHT kind=00000003" $OUT/$1.txt; chk "Haenger als Bericht mit Programmstelle gemeldet" $?
+    bericht_pruefen $1 WATCHDOG
     exit $FAIL
   fi
   if [ $1 = stoerung ]; then
@@ -202,7 +211,8 @@ machine LoadPlatformDescription @$SIM/gnss/gnss_ergaenzung.repl"
     k=$(val CYCLES_NESTED $W); [ "${k:-0}" -ge 30 ]; chk "Messzyklen waehrend der Kartenzugriffe (${k:-?})" $?
     k=$(val SDLOG_RING_PEAK $W); [ "${k:-0}" -ge 400 ]; chk "Zwischenspeicher wurde gebraucht (${k:-?} von 4096 Worten)" $?
   fi
-  if [ $1 = crash ]; then mdir -i $IMG :: | grep -q -i CRASHD; chk "CRASHDUMP nach Neustart auf der Karte" $?; fi ;;
+  [ $1 = crash ] && bericht_pruefen $1 HardFault
+  exit $FAIL ;;
 zyklus)
   # C++-Firmware (mit Haken) auf synthetischen Daten aufzeichnen, in fw4 wiedergeben, Ausgaben je Zyklus vergleichen
   # synthetischer Flug: Schlepp bis 198 s, Freiflug ab 203 s, Kreisen ab 299 s, Landung 992 s. 600 s decken Schlepp, Geradeausflug,

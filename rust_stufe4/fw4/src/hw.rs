@@ -26,8 +26,9 @@ pub const USART6: u32 = 0x4001_1400;
 static MS: AtomicU32 = AtomicU32::new(0);
 pub fn millis() -> u32 { MS.load(Ordering::Relaxed) }
 
-#[cortex_m_rt::exception]
-fn SysTick() { MS.fetch_add(1, Ordering::Relaxed); crate::gnss::tick(); }
+/// aus dem SysTick (crash.rs): Millisekunde zaehlen; Rueckgabe: Zeit seit `wdt_feed`
+pub fn tick() -> u32 { MS.fetch_add(1, Ordering::Relaxed); millis().wrapping_sub(FED.load(Ordering::Relaxed)) }
+static FED: AtomicU32 = AtomicU32::new(0);
 
 /// Mikrosekunden seit Start (SysTick-Zaehler; laeuft nach 71 min ueber, nur Differenzen benutzen)
 pub fn micros() -> u32 {
@@ -73,7 +74,7 @@ pub fn delay_ms(ms: u32) { wdt_feed(); let t = millis(); while millis().wrapping
 
 /// Unabhaengiger Watchdog (IWDG, LSI): nachladen. Harmlos, solange er nicht gestartet ist.
 pub const IWDG: u32 = 0x4000_3000;
-#[inline(always)] pub fn wdt_feed() { wr(IWDG, 0xAAAA); }
+#[inline(always)] pub fn wdt_feed() { wr(IWDG, 0xAAAA); FED.store(millis(), Ordering::Relaxed); }
 
 pub fn gpio_clock_all() {
     // GPIOA..D, DMA1, DMA2

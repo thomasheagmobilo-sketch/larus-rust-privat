@@ -3,7 +3,9 @@
 //! in einen kleinen Vec (Arena aus nmea_out, danach zurueckgesetzt) gebaut und mit einem f_write angehaengt.
 #![allow(static_mut_refs)]
 use alloc::vec::Vec;
-use crate::crash::CrashDump;
+use crate::crash::{CrashDump, Snapshot};
+pub use crate::civil::unix_time;
+use crate::civil::civil_from_days;
 use crate::hw::{puts, put_hex};
 use larus_algo::persistent::append_record;
 
@@ -62,7 +64,7 @@ pub fn header(uid: [u32; 4], sha: &[u8; 32], eeprom: &[u32], status: u32) -> Vec
 }
 
 // ---------------- Absturzbericht (Text wie write_pending_crash_report in uSD_helpers.cpp) ----------------
-struct Txt { b: [u8; 768], n: usize }
+struct Txt { b: [u8; 1024], n: usize }
 impl Txt {
     fn s(&mut self, s: &str) { for &c in s.as_bytes() { self.b[self.n] = c; self.n += 1; } }
     fn nl(&mut self) { self.s("\r\n"); }
@@ -71,43 +73,19 @@ impl Txt {
     fn line(&mut self, label: &str, v: u32) { self.s(label); self.x(v); self.nl(); }
     fn d2(&mut self, v: u32) { let v = v % 100; self.b[self.n] = b'0' + (v / 10) as u8; self.b[self.n + 1] = b'0' + (v % 10) as u8; self.n += 2; }
 }
-/// Zeit in Sekunden seit 1970 (Hinnant) aus Datum/Uhrzeit des GNSS
-fn days_from_civil(y: i32, m: u32, d: u32) -> i32 {
-    let y = if m <= 2 { y - 1 } else { y };
-    let era = if y >= 0 { y } else { y - 399 } / 400;
-    let yoe = (y - era * 400) as u32;
-    let doy = (153 * (if m > 2 { m - 3 } else { m + 9 }) + 2) / 5 + d - 1;
-    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
-    era * 146097 + doe as i32 - 719468
-}
-fn civil_from_days(z: i32) -> (i32, u32, u32) {
-    let z = z + 719468;
-    let era = if z >= 0 { z } else { z - 146096 } / 146097;
-    let doe = (z - era * 146097) as u32;
-    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
-    let y = yoe as i32 + era * 400;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let d = doy - (153 * mp + 2) / 5 + 1;
-    let m = if mp < 10 { mp + 3 } else { mp - 9 };
-    (if m <= 2 { y + 1 } else { y }, m, d)
-}
-pub fn unix_time(year2000: u8, month: u8, day: u8, h: u8, mi: u8, s: u8) -> u32 {
-    (days_from_civil(2000 + year2000 as i32, month as u32, day as u32) as u32).wrapping_mul(86400) + h as u32 * 3600 + mi as u32 * 60 + s as u32
-}
 /// Dateiname YYMMDD_HHMMSS (format_time), t = 0 -> 700101_000000
 pub fn format_time(t: &mut [u8; 40], time: u32, ext: &str) -> usize {
-    let mut x = Txt { b: [0; 768], n: 0 };
+    let mut x = Txt { b: [0; 1024], n: 0 };
     let (y, m, d) = civil_from_days((time / 86400) as i32);
     let s = time % 86400;
     x.d2(y as u32); x.d2(m); x.d2(d); x.s("_"); x.d2(s / 3600); x.d2(s / 60 % 60); x.d2(s % 60); x.s(ext);
     t[..x.n].copy_from_slice(&x.b[..x.n]); t[x.n] = 0; x.n
 }
 /// Berichtstext: Firmware/Time/Hardware, Quelle/Zeile, Task, Register
-pub fn crash_text(d: &CrashDump, time_known: bool, hw_id: u32, out: &mut [u8; 768]) -> usize {
-    let mut x = Txt { b: [0; 768], n: 0 };
+pub fn crash_text(d: &CrashDump, s: Option<&Snapshot>, hw_id: u32, out: &mut [u8; 1024]) -> usize {
+    let mut x = Txt { b: [0; 1024], n: 0 };
     x.s("Firmware: "); x.s(FW_STRING); x.nl();
-    x.s("Time:     "); x.s(if time_known { "GNSS" } else { "unknown" }); x.nl();
+    x.s("Time:     "); x.s(time_text(d.time_source)); x.nl();
     if d.kind == 5 { x.s("Reboot:   "); x.s(if d.info == 0 { d.source() } else { larus_cmd::RESET_REASON }); x.nl(); }
     x.s("Hardware: "); x.x(hw_id); x.nl();
     x.s(d.source()); x.s(" Line: "); x.dec(d.info); x.nl();
@@ -118,27 +96,37 @@ pub fn crash_text(d: &CrashDump, time_known: bool, hw_id: u32, out: &mut [u8; 76
     x.line("BusFA:    ", d.bfar);
     x.line("MemA:     ", d.mmfar);
     x.line("MemFS:    ", d.cfsr & 0xff);
-    x.line("FPU_S:    ", 0);
+    x.line("FPU_S:    ", s.map_or(0, |s| s.fpscr));
     x.line("UsgFS:    ", d.cfsr >> 16);
     x.line("HardFS:   ", d.hfsr);
+    if let Some(s) = s.filter(|s| s.fpu.iter().any(|&v| v != 0)) {
+        x.s("FPU dump:"); x.nl();
+        for v in s.fpu { x.x(v); x.nl(); }
+    }
     out[..x.n].copy_from_slice(&x.b[..x.n]); x.n
 }
 /// schreibt <Zeit>.CRASHDUMP bzw. .REBOOT; Rueckgabe 0 = ok
-pub fn write_crash_report(d: &CrashDump, time: u32, hw_id: u32) -> i32 {
-    let mut name = [0u8; 40]; format_time(&mut name, time, if d.kind == 5 { ".REBOOT" } else { ".CRASHDUMP" });
-    let mut buf = [0u8; 768]; let n = crash_text(d, time != 0, hw_id, &mut buf);
-    unsafe { larus_file_put(name.as_ptr(), buf.as_ptr(), n as u32) }
+pub fn write_crash_report(d: &CrashDump, s: Option<&Snapshot>, hw_id: u32) -> i32 {
+    let mut name = [0u8; 40]; format_time(&mut name, d.time, if d.kind == 5 { ".REBOOT" } else { ".CRASHDUMP" });
+    let mut buf = [0u8; 1024]; let n = crash_text(d, s, hw_id, &mut buf);
+    let r = unsafe { larus_file_put(name.as_ptr(), buf.as_ptr(), n as u32) };
+    // ein vollstaendiger Satz Messwerte und Rechenzustand, unabhaengig vom Log
+    if let Some(s) = s {
+        format_time(&mut name, d.time, ".f34");   // Zahl der Floats im Zustandsvektor
+        unsafe { larus_file_put(name.as_ptr(), s.data.as_ptr().cast(), core::mem::size_of_val(&s.data) as u32); }
+    }
+    r
 }
+fn time_text(source: u32) -> &'static str { match source { 1 => "GNSS", 2 => "estimated (previous crash + uptime)", _ => "unknown" } }
 
 /// `write_reboot_report`: <Zeit>.REBOOT sofort schreiben (der Bericht im RAM ueberlebt eine neue Firmware nicht)
 pub fn write_reboot_report(reason: &str) {
-    let c = unsafe { &(*(&raw const crate::comm::coordinates)).0 };
-    let t = if c[43] & 1 != 0 && c[36] != 0 { unix_time(c[36], c[37], c[38], c[39], c[40], c[41]) } else { 0 };
+    let (t, source) = crate::crash::date_report();
     let mut name = [0u8; 40];
     format_time(&mut name, t, ".REBOOT");
-    let mut x = Txt { b: [0; 768], n: 0 };
+    let mut x = Txt { b: [0; 1024], n: 0 };
     x.s("Firmware: "); x.s(FW_STRING); x.nl();
-    x.s("Time:     "); x.s(if t != 0 { "GNSS" } else { "unknown" }); x.nl();
+    x.s("Time:     "); x.s(time_text(source)); x.nl();
     x.s("Reboot:   "); x.s(reason); x.nl();
     x.s("Hardware: "); x.x(crate::hw::rd(0x1FFF_7A10)); x.nl();
     if unsafe { larus_file_put(name.as_ptr(), x.b.as_ptr(), x.n as u32) } != 0 { puts("REBOOT-Bericht: Fehler\r\n"); }
@@ -180,10 +168,9 @@ pub fn selftest() {
     puts("LOGTEST Datei "); crate::hw::put_u32(f.bytes); puts(" Byte, close "); puts(if ok { "ok" } else { "FEHLER" }); puts("\r\n");
     // Absturzbericht mit festen Werten
     let mut d = CrashDump { kind: 2, regs: [1, 2, 3, 4, 5, 0x0800_1235, 0x0800_2468, 0x0100_0000], sp: 0x2001_FF00, ipsr: 3,
-        cfsr: 0x0001_0082, hfsr: 0x4000_0000, mmfar: 0x2000_1234, bfar: 0xE000_0000, ms: 777, info: 42, ..crate::crash::blank() };
+        cfsr: 0x0001_0082, hfsr: 0x4000_0000, mmfar: 0x2000_1234, bfar: 0xE000_0000, ms: 777, info: 42, time: unix_time(26, 12, 20, 11, 30, 59), time_source: 1, ..crate::crash::blank() };
     d.set_file("src/storage.rs");
-    let t = unix_time(26, 12, 20, 11, 30, 59);
-    let r = write_crash_report(&d, t, 0xA1B2_C3D4);
+    let r = write_crash_report(&d, None, 0xA1B2_C3D4);
     puts("LOGTEST Crashbericht rc="); put_hex(r as u32); puts("\r\n");
     unsafe { LOGTEST_RESULT = if ok && r == 0 { 0 } else { 1 }; }
     puts("LOGTEST FERTIG\r\n");
