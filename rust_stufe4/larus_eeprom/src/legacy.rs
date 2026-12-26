@@ -1,6 +1,6 @@
 //! Alt-Import: Einstellungen der allerersten Firmware (ST-Emulation: je Wort Kennung << 16 | 16-Bit-Wert, der letzte Eintrag gilt)
 //! wie `import_legacy_EEPROM_data` in EEPROM_data_file_implementation.cpp und `EEPROM_convert` in persistent_data.cpp.
-use crate::{rd, EepromFs, Flash, LegacyImport, ERASED_WORD};
+use crate::{rd, EepromFs, Flash, LegacyImport, RecoverError, ERASED_WORD};
 
 /// HORIZON wird nicht uebernommen
 const HORIZON: u32 = 34;
@@ -29,12 +29,13 @@ fn raw<F: Flash>(f: &F, id: u32, from: usize, words: usize) -> Option<u16> {
 }
 
 impl<F: Flash, const N: usize> LegacyImport<F, N> for ImportLegacy<'_> {
-    fn import(&mut self, fs: &mut EepromFs<N>, f: &mut F, from: usize, words: usize) {
+    fn import(&mut self, fs: &mut EepromFs<N>, f: &mut F, from: usize, words: usize) -> Result<(), RecoverError> {
         for &(id, default) in self.0 {
             if id == HORIZON { continue; }
             let value = raw(f, id, from, words).and_then(|r| convert(id, r)).unwrap_or(default);
-            // wie im Original ohne Folgen: fehlende Werte ergaenzt danach ensure_EEPROM_parameter_integrity mit der Vorgabe
-            let _ = fs.store_slice(f, id as usize, &[value.to_bits()]);
+            // abgelehnte Werte wie im Original ohne Folgen: ensure_EEPROM_parameter_integrity ergaenzt danach die Vorgabe
+            fs.store_slice(f, id as usize, &[value.to_bits()])?;
         }
+        Ok(())
     }
 }

@@ -23,7 +23,16 @@ pub fn init() -> bool {
         READY = false;
         // Werte im Format der allerersten Firmware werden uebernommen
         let table = PARAMS.each_ref().map(|p| (p.id, p.default));
-        if recover_and_initialize_flash(&mut FS, &mut f, &mut ImportLegacy(&table)).is_err() { return false; }
+        // nach einem Flash-Fehler ein zweiter Versuch (C++: ASSERT, Neustart), danach laeuft die Box mit Vorgaben
+        let mut ok = false;
+        for _ in 0..2 {
+            crate::hw::wdt_feed();
+            FS = EepromFs::<N>::new(0, 0);
+            ok = recover_and_initialize_flash(&mut FS, &mut f, &mut ImportLegacy(&table)).is_ok();
+            if ok { break; }
+            f.clear_errors();
+        }
+        if !ok { return false; }
         READY = true;
     }
     ensure_integrity()

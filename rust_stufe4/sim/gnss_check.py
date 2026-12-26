@@ -19,15 +19,21 @@ def halbzeit_merker(monitor):
     from System import Func, UInt32, UInt64, Int64
     bus = monitor.Machine.SystemBus
     dma = monitor.Machine["sysbus.dma1"]
-    st = {'n': 0, 'geloescht': False}
-    def halb(): return st['n'] and bus.ReadDoubleWord(0x40026000 + S1NDTR) * 2 <= st['n']
+    # 'alt': Merker eines frueheren Auftrags, den die Firmware nicht geloescht hat; auf dem Chip bleibt er bis LIFCR stehen
+    st = {'n': 0, 'geloescht': False, 'alt': False}
+    def halb(): return bool(st['n']) and bus.ReadDoubleWord(0x40026000 + S1NDTR) * 2 <= st['n']
+    # EN und HTIE: ohne sie loest der Chip nichts aus. gnss_feed.py pulst die Leitung trotzdem, dann darf hier nichts stehen.
+    def scharf(): return bus.ReadDoubleWord(0x40026000 + 0x28) & 9 == 9
     def lesen(wert, offset):
-        if int(offset) == LISR and not st['geloescht'] and halb(): return UInt32(int(wert) | HTIF1)
+        if int(offset) == LISR and (st['alt'] or (not st['geloescht'] and halb() and scharf())): return UInt32(int(wert) | HTIF1)
         return wert
     def schreiben(wert, offset):
         if int(offset) == S1NDTR:
+            if halb() and not st['geloescht']: st['alt'] = True
             st['n'] = int(wert); st['geloescht'] = False
-        elif int(offset) == LIFCR and int(wert) & HTIF1 and halb(): st['geloescht'] = True
+        elif int(offset) == LIFCR and int(wert) & HTIF1:
+            st['alt'] = False
+            if halb(): st['geloescht'] = True
         return wert
     fehler = None
     for typ in (UInt64, Int64):     # je nach Renode-Fassung

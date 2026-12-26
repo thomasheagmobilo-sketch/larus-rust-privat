@@ -12,7 +12,7 @@ use stm32_metapac::Interrupt;
 pub const CAN1: u32 = 0x4000_6400;
 pub const CAN2: u32 = 0x4000_6800;
 
-fn wait(f: impl Fn() -> bool) -> bool { let mut n = 0u32; while !f() { n += 1; if n > 200_000 { return false; } } true }
+fn wait(f: impl Fn() -> bool) -> bool { let mut n = 0u32; while !f() { n += 1; if n > 30_000 { return false; } } true }   // einige ms: laeuft auch im Messzyklus
 
 /// `loopback` nur fuer Tests (BTR.LBKM). `bank`: Filterbank (CAN1: 0, CAN2: ab 14).
 pub fn init(base: u32, bank: u32, loopback: bool) -> bool {
@@ -101,8 +101,9 @@ fn f32_at(b: &[u8; 72], o: usize) -> f32 { f32::from_le_bytes([b[o], b[o + 1], b
 #[no_mangle] pub static mut CAN_SENT: u32 = 0;
 #[no_mangle] pub static mut CAN_DROPPED: u32 = 0;
 pub fn cycle(n: u32) {
-    // wie im Original erst 5 s nach dem Start (CAN_output_task.cpp:45): vorher sind die Werte nicht eingeschwungen
-    if n % 10 != 7 || n < 500 { return; }
+    // wie im Original 5 s nach dem Start der Aufgabe (CAN_output_task.cpp:45, communicator.cpp:190: Zyklus 100) und gleich nach der
+    // 10-Hz-Rechnung (communicator.cpp:299 "deliver it NOW"), die bei n % 10 == 0 laeuft
+    if n % 10 != 0 || n < 600 { return; }
     let sv = unsafe { &*(&raw const crate::comm::state_vector) };
     let b = unsafe { &(*(&raw const crate::comm::coordinates)).0 };
     let obs = unsafe { &*(&raw const crate::comm::observations) };
@@ -265,7 +266,12 @@ static mut CAPTURE: Fifo<Captured, 128> = Fifo::new();
 fn capture(id: u16, dlc: u8, data: &[u8; 8], flags: u8) {
     if !BRIDGE.load(Ordering::Relaxed) { return; }
     let f = Captured { ms: millis(), id, dlc, data: *data, flags };
-    cortex_m::interrupt::free(|_| unsafe { let _ = CAPTURE.send(f); });
+    cortex_m::interrupt::free(|_| unsafe { if !CAPTURE.send(f) { CAPTURE_LOST.fetch_add(1, Ordering::Relaxed); } });
 }
+/// verlorene Rahmen seit dem letzten Aufruf (CAN_bridge.cpp:62 zaehlt jeden)
+#[cfg(feature = "sd")]
+static CAPTURE_LOST: AtomicU32 = AtomicU32::new(0);
+#[cfg(feature = "sd")]
+pub fn take_lost() -> u32 { CAPTURE_LOST.swap(0, Ordering::Relaxed) }
 #[cfg(feature = "sd")]
 pub fn take_captured() -> Option<Captured> { cortex_m::interrupt::free(|_| unsafe { CAPTURE.receive() }) }

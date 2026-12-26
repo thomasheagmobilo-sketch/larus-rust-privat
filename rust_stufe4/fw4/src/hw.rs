@@ -58,17 +58,18 @@ const _: () = assert!(VCO / PLL_P == 168_000_000 && VCO / PLL_Q == 48_000_000);
 pub fn clock_init(syst: &mut cortex_m::peripheral::SYST) {
     modify(RCC_CR, 0, 1 << 16);
     let mut n = 0u32;
-    while rd(RCC_CR) & (1 << 17) == 0 { n += 1; if n > 1_000_000 { break; } }
+    // Quarz oder PLL kommen nicht: neu anfangen (C++: Error_Handler, Neustart). Mit dem internen Takt waeren alle Baudraten und Zeiten falsch.
+    while rd(RCC_CR) & (1 << 17) == 0 { n += 1; if n > 1_000_000 { cortex_m::peripheral::SCB::sys_reset(); } }
     modify(RCC_APB1ENR, 0, 1 << 28);
     wr(FLASH_ACR, 5 | (1 << 8) | (1 << 9) | (1 << 10));
     modify(RCC_CFGR, (7 << 10) | (7 << 13), (5 << 10) | (4 << 13));
     wr(RCC_PLLCFGR, PLL_M | (PLL_N << 6) | ((PLL_P / 2 - 1) << 16) | (1 << 22) | (PLL_Q << 24));
     modify(RCC_CR, 0, 1 << 24);
     n = 0;
-    while rd(RCC_CR) & (1 << 25) == 0 { n += 1; if n > 1_000_000 { break; } }
+    while rd(RCC_CR) & (1 << 25) == 0 { n += 1; if n > 1_000_000 { cortex_m::peripheral::SCB::sys_reset(); } }
     modify(RCC_CFGR, 3, 2);
     n = 0;
-    while (rd(RCC_CFGR) >> 2) & 3 != 2 { n += 1; if n > 1_000_000 { break; } }
+    while (rd(RCC_CFGR) >> 2) & 3 != 2 { n += 1; if n > 1_000_000 { cortex_m::peripheral::SCB::sys_reset(); } }
     syst.set_clock_source(SystClkSource::Core);
     syst.set_reload(SYSTICK_RELOAD);
     syst.clear_current();

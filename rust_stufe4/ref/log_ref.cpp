@@ -5,6 +5,9 @@
 #include <stdint.h>
 #include <vector>
 #include "flexible_log_file.h"
+#include "GNSS.h"
+#define GNSS_WORDS (sizeof(GNSS_coordinates_t) / sizeof(uint32_t))
+static_assert(sizeof(D_GNSS_coordinates_t) == 18 * 4, "D_GNSS_DATA: 18 Worte in fw4");
 static FILE *out;
 bool write_block(uint32_t *begin, uint32_t size_words) { fwrite(begin, 4, size_words, out); return true; }
 struct F : flexible_log_file_t {
@@ -30,7 +33,7 @@ int main(int argc, char **argv) {
   for (uint32_t c = 1; c <= 60; c++) {
     uint32_t b[13]; for (int k = 0; k < 13; k++) b[k] = w(c, k);
     f.append_record(BASIC_SENSOR_DATA, b, 13);
-    if (c % 10 == 0) { uint32_t g[13]; for (int k = 0; k < 13; k++) g[k] = w(c, 100 + k); f.append_record(GNSS_DATA, g, 13); }
+    if (c % 10 == 0) { uint32_t g[GNSS_WORDS]; for (unsigned k = 0; k < GNSS_WORDS; k++) g[k] = w(c, 100 + k); f.append_record(GNSS_DATA, g, GNSS_WORDS); }
     if (c % 20 == 0) { uint32_t g[18]; for (int k = 0; k < 18; k++) g[k] = w(c, 200 + k); f.append_record(D_GNSS_DATA, g, 18); }
     if (c % 25 == 0) { uint32_t e = w(c, 300); f.append_record(FLIGHT_EVENT, &e, 1); }
     if (c == 30) { uint32_t big[300]; for (int k = 0; k < 300; k++) big[k] = w(c, 400 + k); f.append_record(FLASH_DUMP_SECTION, big, 300); }

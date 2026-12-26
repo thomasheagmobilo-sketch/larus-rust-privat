@@ -12,15 +12,23 @@ const ERROR_LED: u32 = 6;
 /// MTi | GNSS | MS5611 | Staudruck (system_state.h, essential_sensors_mask)
 const ESSENTIAL: u32 = crate::MTI_SENSOR_AVAILABLE | larus_gnss::GNSS_AVAILABLE | crate::MS5611_STATIC_AVAILABLE | crate::PITOT_SENSOR_AVAILABLE;
 
-struct Panel { last: u32, ticks: u32, without_card: u32, inserted: bool, on_ground: u32 }
-static mut P: Panel = Panel { last: 0, ticks: 0, without_card: 0, inserted: false, on_ground: 0 };
+struct Panel { last: u32, ticks: u32, without_card: u32, inserted: bool, on_ground: u32, seen: bool }
+static mut P: Panel = Panel { last: 0, ticks: 0, without_card: 0, inserted: false, on_ground: 0, seen: false };
 
 pub fn init() {
     for p in [GNSS_LED, CARD_LED, ALIVE_LED, ERROR_LED] { gpio_out(GPIOD, p, false, false); }
-    gpio_out(GPIOD, 15, false, false);   // GPS_RESETN: das Original haelt den Pin dauerhaft auf low
+    // GPS_RESETN (aktiv low): freigeben wie MPU_initialization.cpp:480, sonst bleibt der Empfaenger im Reset. Kein Low-Impuls:
+    // gleich danach gehen die Konfigurationssaetze an den F9P.
+    gpio_out(GPIOD, 15, false, true);
     gpio_in(GPIOC, 13);
     modify(GPIOC + 0x0C, 3 << 26, 2 << 26);   // Pulldown: 1 = Karte steckt
+    // die Karte wird vorher angemeldet (storage::start): LED an bis zum ersten Schreibzugriff (uSD_handler.cpp:532)
+    #[cfg(feature = "sd")]
+    card(unsafe { crate::storage::MOUNTED });
 }
+/// der Schalter meldet seit gut 0,5 s keine Karte. Nur glaubhaft, wenn er schon einmal eine gemeldet hat.
+#[cfg(feature = "sd")]
+pub fn card_pulled() -> bool { unsafe { P.seen && P.without_card >= 12 } }
 #[cfg(feature = "sd")]
 pub fn card(on: bool) { gpio_write(GPIOD, CARD_LED, on); }
 
@@ -48,6 +56,7 @@ pub fn service() {
     if p.ticks % 4 != 0 { return; }      // 40 ms: Takt der Watchdog-Aufgabe
     gpio_write(GPIOD, ALIVE_LED, p.ticks & 0x40 != 0);
     if gpio_read(GPIOC, 13) {
+        p.seen = true;
         if p.without_card >= 25 { p.inserted = true; }
         p.without_card = 0;
         // Neustart liest Einstellungen und Update der neuen Karte; nie im Flug, und erst 2 s nach der Landung

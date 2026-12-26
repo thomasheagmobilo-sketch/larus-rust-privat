@@ -246,7 +246,12 @@ fn apply(l: &mut Link, outcome: Outcome) {
         Outcome::Idle => {}
         Outcome::Pending => { ready(false); l.phase = Phase::Work; }
         Outcome::Reply => next(l, Phase::Response),
-        Outcome::FirmwareStaged => { l.reboot = true; next(l, Phase::Response); }
+        Outcome::FirmwareStaged => {
+            l.reboot = true;
+            // die Karte bleibt bis zum Neustart abgemeldet (wlan_link_handler.cpp:1059): der Logger darf keine Datei mehr beginnen
+            unsafe { crate::storage::LINK_LOCK = true; }
+            next(l, Phase::Response);
+        }
     }
 }
 
@@ -271,8 +276,10 @@ fn bridge(h: &mut Handler) {
     let active = h.can.active();
     if active != can_out::BRIDGE.load(Ordering::Relaxed) {
         while can_out::take_captured().is_some() {}
+        let _ = can_out::take_lost();
         can_out::BRIDGE.store(active, Ordering::Relaxed);
     }
+    h.can.lost(can_out::take_lost());
     while let Some(f) = can_out::take_captured() { h.can.capture(f.ms, f.id, f.dlc, &f.data, f.flags); }
 }
 

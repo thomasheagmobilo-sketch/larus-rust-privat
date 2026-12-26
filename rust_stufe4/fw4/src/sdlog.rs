@@ -25,6 +25,8 @@ pub const BASIC_SENSOR_DATA: u32 = 20;
 pub const MAGNETOMETER_DATA: u32 = 21;
 pub const GNSS_DATA: u32 = 30;
 pub const D_GNSS_DATA: u32 = 31;
+/// sizeof(GNSS_coordinates_t) / 4
+pub const GNSS_WORDS: usize = 14;
 pub const FLASH_DUMP_SECTION: u32 = 43;
 /// eigene Kennung (wie im NMEA-Satz PLARF): frueher stand hier die Version der C++-Firmware, solche Logs waeren falsch zugeordnet worden
 pub const FW_STRING: &str = concat!("fw4-", env!("CARGO_PKG_VERSION"));
@@ -153,7 +155,7 @@ pub fn selftest() {
         let b: [u32; 13] = core::array::from_fn(|k| w(c, k as u32));
         append_record(BASIC_SENSOR_DATA, &b, &mut v);
         if c % 10 == 0 {
-            let g: [u32; 13] = core::array::from_fn(|k| w(c, 100 + k as u32)); append_record(GNSS_DATA, &g, &mut v);
+            let g: [u32; GNSS_WORDS] = core::array::from_fn(|k| w(c, 100 + k as u32)); append_record(GNSS_DATA, &g, &mut v);
         }
         if c % 20 == 0 {
             let g: [u32; 18] = core::array::from_fn(|k| w(c, 200 + k as u32)); append_record(D_GNSS_DATA, &g, &mut v);

@@ -54,6 +54,11 @@ pub fn background() {
         panel::service();
         bluetooth::service();
         mic::service();
+        // laufen sonst im Messzyklus: ohne IMU muessen CAN nach einem Busfehler, USB und die uebrigen Sensoren trotzdem weitergehen
+        can_out::poll();
+        #[cfg(feature = "usb")]
+        usb::poll();
+        measure::without_imu();
         // nicht aus einem Messzyklus heraus (Neustart eines Sensors): ein Kartenzugriff hielte ihn an
         #[cfg(feature = "sd")]
         if !measure::active() { link::service(); }
@@ -156,6 +161,8 @@ fn main() -> ! {
     loop {
         // IMU: nur ihr Ausfall fuehrt hierher zurueck
         hw::wdt_feed();
+        #[cfg(feature = "sd")]
+        if crash::reset_requested() { store.shutdown(); }
         unsafe { RESTARTS += 1; }
         state_clear(MTI_SENSOR_AVAILABLE);
         let mut v = mti::MtiValues { acc: [0.0; 3], gyro: [0.0; 3], mag: [0.0; 3] };

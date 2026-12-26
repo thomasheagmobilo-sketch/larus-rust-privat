@@ -41,7 +41,8 @@ sdcmds() { printf 'include @%s/sd/stm32f4_sdio.cs\nmachine LoadPlatformDescripti
 lrsx_pruefen() {
   for f in $OUT/logger_$1/*; do echo "$f"; target/release/lrsx_check $f; done | tee $OUT/$1.lrsx.txt
   awk -v soll=$2 '/^Saetze/{n++; if ($2 == 0 || $4 != 0 || $7 == 0 || $7 != $9) bad++} END{exit (n >= soll && bad == 0) ? 0 : 1}' $OUT/$1.lrsx.txt
-  chk "jede Log-Datei hat Saetze, alle mit Original-CRC gueltig, vollstaendig gelesen ($(grep -c '^Saetze' $OUT/$1.lrsx.txt) Dateien)" $?
+  local r=$?   # vor $(...) sichern: sonst zaehlt der Ausgang von grep
+  chk "jede Log-Datei hat Saetze, alle mit Original-CRC gueltig, vollstaendig gelesen ($(grep -c '^Saetze' $OUT/$1.lrsx.txt) Dateien)" $r
 }
 # Absturzbericht auf der Karte: Quelle, Programmstelle ungleich 0, dazu die Messwerte (.f34, 66 Worte)
 bericht_pruefen() {
@@ -60,13 +61,15 @@ can)
   cargo build -j 4 --release -q -p host --bin can_fix
   grep '^TX' $OUT/can.txt | sed 's/^TX //' > $OUT/can_tx.txt; grep '^RX' $OUT/can.txt | sed 's/^RX //' > $OUT/can_rx.txt
   target/release/can_fix | tr -d '\r' > $OUT/can_host.txt
-  test -s $OUT/can_tx.txt && cmp $OUT/can_tx.txt $OUT/can_host.txt; chk "CAN: Firmware-Rahmen == Host-Rahmen ($(wc -l < $OUT/can_tx.txt))" $?
+  test -s $OUT/can_tx.txt && cmp $OUT/can_tx.txt $OUT/can_host.txt; r=$?
+  chk "CAN: Firmware-Rahmen == Host-Rahmen ($(wc -l < $OUT/can_tx.txt))" $r
   cmp $OUT/can_tx.txt $OUT/can_rx.txt; chk "CAN: unveraendert ueber den Hub empfangen" $? ;;
 nmea)
   ELF=$OUT/nmeatest.elf; run nmea 20
   cargo build -j 4 --release -q -p host --bin nmea_cmp
   grep '^\$' $OUT/nmea.txt > $OUT/nmea_fw.txt; target/release/nmea_cmp | tr -d '\r' | grep '^\$' > $OUT/nmea_host.txt
-  grep -q "NMEATEST FERTIG" $OUT/nmea.txt && cmp $OUT/nmea_fw.txt $OUT/nmea_host.txt; chk "NMEA: Firmware == Host ($(wc -l < $OUT/nmea_fw.txt) Zeilen)" $? ;;
+  grep -q "NMEATEST FERTIG" $OUT/nmea.txt && cmp $OUT/nmea_fw.txt $OUT/nmea_host.txt; r=$?
+  chk "NMEA: Firmware == Host ($(wc -l < $OUT/nmea_fw.txt) Zeilen)" $r ;;
 cfg)
   IMG=$OUT/sdcfg.img; sdcard $IMG; mdel -i $IMG ::larus_sensor_config.ini
   ELF=$OUT/cfgtest.elf; EXTRA="$(sdcmds $IMG)"; run cfg 10
@@ -129,7 +132,7 @@ gesamt|crash|haenger|stoerung|langsam)
   ELF=$OUT/gesamt.elf; [ $1 = crash ] && ELF=$OUT/crashinject.elf; [ $1 = haenger ] && ELF=$OUT/hanginject.elf; [ $1 = langsam ] && ELF=$OUT/slowcard.elf
   export NM_FILE=$OUT/$1.nm; arm-none-eabi-nm $ELF > $NM_FILE
   SYMS="CYCLES RESTARTS STACK_USED_MAX STACK_FREE_MIN SDLOG_BYTES SDLOG_ERRORS SDLOG_MAX_MS CAN_SENT CAN_DROPPED CAN_QUEUE_PEAK CAN_BUS_ERRORS NMEA_BUSY COMPASS_CALCULATIONS CFG_WRITES CFG_WRITE_ERRORS ARENA_PEAK LAST_CRASH_KIND GNSS_ERRORS GNSS_TIMEOUTS SDLOG_FILES SD_RETRIES CYCLES_NESTED IMU_MISSED SDLOG_OVERRUNS SDLOG_RING_PEAK"
-  POST=$(for s in $SYMS; do a=$(sym $s); [ -n "$a" ] && printf 'echo "SYM %s"\nsysbus ReadDoubleWord %s\n' $s $a; done)
+  POST=$(for s in $SYMS; do a=$(sym $s); [ -n "$a" ] && printf 'echo "SYM %s"\nsysbus ReadDoubleWord %s\n' $s $a; done; printf 'echo "SYM GPIOD_ODR"\nsysbus ReadDoubleWord 0x40020C14\n')
   EXTRA="$CANHUB
 $(sdcmds $IMG)
 sensoren LoadFlight @$SIM/fluege_sensor/synthetisch_sensoren.csv
@@ -158,6 +161,10 @@ machine LoadPlatformDescription @$SIM/gnss/gnss_ergaenzung.repl"
     exit $FAIL
   fi
   if [ $1 = stoerung ]; then
+    # ein fehlender Messwert (Renode vorzeitig beendet) ist ein Fehler und darf keine Pruefung ueberspringen
+    for z in ZYKLEN_OHNE_MS STATUS_OHNE_MS STATUS_MIT_MS STATUS_PITOT_200MS STATUS_PITOT_AUS STATUS_PITOT_AN STATUS_SPAET VN_FIX VE_FIX VN_KEIN_FIX VE_KEIN_FIX HOEHE_KEIN_FIX GNSS_ERRORS SDLOG_FILES SDLOG_BYTES; do
+      [ -n "$(val $z $W)" ] || { chk "Messwert $z vorhanden" 1; echo "$z=0" >> $W; }
+    done
     bit() { [ $(( $(val $1 $W) & $2 )) -ne 0 ]; }
     [ "$starts" = 1 ]; chk "kein Neustart ($starts Start)" $?
     c=$(val ZYKLEN_OHNE_MS $W); [ "${c:-0}" -gt 900 ]; chk "ohne MS5611 laeuft alles weiter (${c:-0} Zyklen bei 14 s)" $?
@@ -168,7 +175,7 @@ machine LoadPlatformDescription @$SIM/gnss/gnss_ergaenzung.repl"
     r=$(val RESTARTS $W); [ "${r:-0}" -ge 2 ]; chk "IMU-Ausfall fand statt (${r:-0} Anlaeufe)" $?
     # ohne IMU: zwei RMC-Zeilen ohne PLARV dazwischen (C++ sendet Position und Spannung weiter)
     tr -d '\r' < $OUT/$1.usart1 | awk -F, '/^\$GPRMC/{if (r && !v) ok=1; r=1; v=0} /^\$PLARV/{v=1} END{exit !ok}'; chk "NMEA-Position laeuft ohne IMU weiter" $?
-    g=$(val GNSS_ERRORS $W); [ "${g:-99}" -le 2 ]; chk "GNSS richtet sich nach einem Stoerbyte wieder aus (${g:-?} Fehler)" $?
+    g=$(val GNSS_ERRORS $W); [ "${g:-99}" -ge 1 ] && [ "$g" -le 2 ]; chk "GNSS richtet sich nach einem Stoerbyte wieder aus (${g:-?} Fehler)" $?
     [ $(( $(val VN_FIX $W) | $(val VE_FIX $W) )) -ne 0 ]; chk "mit Fix Geschwindigkeit ungleich 0" $?
     [ $(( ($(val VN_KEIN_FIX $W) | $(val VE_KEIN_FIX $W) | $(val HOEHE_KEIN_FIX $W)) & 0x7fffffff )) -eq 0 ]; chk "ohne Fix Geschwindigkeit und Hoehe 0 (report_dead_GNSS)" $?
     # Karte bei 40 s gezogen, bei 43 s wieder da: Log geht in einer neuen Datei weiter, beide Dateien sind lesbar
@@ -189,14 +196,16 @@ machine LoadPlatformDescription @$SIM/gnss/gnss_ergaenzung.repl"
   # nur vor dem ersten Rahmen (hoechstens 3 s / 250 ms), danach keine einzige; nach einem Absturz zaehlt der Neustart von 0
   k=$(val GNSS_TIMEOUTS $W); v=0; [ $1 != crash ] && v=$(val GNSS_TIMEOUTS_VORLAUF $W)
   [ -n "$k" ] && [ "$k" = "$v" ] && [ "$v" -le 12 ]; chk "GNSS_TIMEOUTS nach dem ersten Rahmen: $(( ${k:-99} - ${v:-0} )) (vorher ${v:-?})" $?
-  s=$(val SDLOG_BYTES $W); [ "${s:-0}" -gt 100000 ]; chk "Log waechst (${s:-0} Byte)" $?
+  s=$(val SDLOG_BYTES $W); [ "${s:-0}" -gt 300000 ]; chk "Log waechst (${s:-0} Byte)" $?
   e=$(val SDLOG_ERRORS $W); [ "${e:-1}" = 0 ]; chk "keine Schreibfehler" $?
-  k=$(val CAN_SENT $W); [ "${k:-0}" -gt 1000 ]; chk "CAN-Rahmen gesendet (${k:-0})" $?
+  k=$(val CAN_SENT $W); [ "${k:-0}" -gt 8000 ]; chk "CAN-Rahmen gesendet (${k:-0})" $?
+  # GPS_RESETN (PD15) muss auf 1 stehen, sonst sendet der echte Empfaenger nie (GPIOD_ODR)
+  k=$(val GPIOD_ODR $W); [ -n "$k" ] && [ $((k >> 15 & 1)) = 1 ]; chk "GNSS-Empfaenger nicht im Reset (PD15 = 1)" $?
   k=$(val CAN_DROPPED $W); [ "${k:-1}" = 0 ]; chk "kein CAN-Rahmen verworfen" $?
   k=$(val NMEA_BUSY $W); [ "${k:-1}" = 0 ]; chk "kein NMEA-Block ausgefallen" $?
   cmp $OUT/$1.usart1 $OUT/$1.usart2; chk "USART2 sendet dasselbe wie USART1" $?
   for z in GPRMC GPGGA PLARA PLARB PLARD PLARF PLARV PLARW; do grep -q "^.$z," $OUT/$1.usart1; chk "Zeile $z vorhanden" $?; done
-  n=$(grep -c '^\$' $OUT/$1.usart1); [ "$n" -gt 500 ]; chk "NMEA auf USART1 ($n Zeilen)" $?
+  n=$(grep -c '^\$' $OUT/$1.usart1); [ "$n" -gt 900 ]; chk "NMEA auf USART1 ($n Zeilen)" $?
   mdir -/ -i $IMG :: | tee $OUT/$1.dir
   mkdir -p $OUT/logger_$1; mcopy -o -i $IMG '::logger/*' $OUT/logger_$1/
   if [ $1 = gesamt ]; then

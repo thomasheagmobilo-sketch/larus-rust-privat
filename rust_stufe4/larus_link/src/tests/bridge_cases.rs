@@ -184,3 +184,28 @@ fn idle_timeout() {
     assert!(b.b.active());
     assert_eq!((r.count, r.dropped), (0, 0));
 }
+
+/// Eine lange Pause der Hauptschleife (Kartenzugriff) zaehlt nicht als belegter Bus: gewartet wird nur, solange auch geprueft wird
+#[test]
+fn gap_in_polling_is_not_bus_busy() {
+    let mut b = B::new();
+    let mut request = vec![1u8, 0, 0, 0];
+    request.extend_from_slice(&block(1, 0x7F3)[0]);
+    assert!(b.b.start(&request, 0));
+    let mut resp = [0u8; 12];
+    b.bus.busy_polls = -1;
+    assert!(b.b.step(&mut b.bus, 0, &mut resp).is_none());
+    assert!(b.b.step(&mut b.bus, 500, &mut resp).is_none(), "nach der Pause neu warten");
+    b.bus.busy_polls = 0;
+    assert!(b.b.step(&mut b.bus, 501, &mut resp).is_some(), "letzter Rahmen: Antwort im selben Schritt");
+    assert_eq!((b.bus.sent.len(), resp[2], resp[8]), (1, 0, 1));
+}
+
+#[test]
+fn frames_lost_before_capture_are_reported() {
+    let mut b = B::new();
+    b.b.lost(5);                       // ohne WLAN-Client zaehlt nichts
+    b.exchange(&[]);
+    b.b.lost(3);
+    assert_eq!(b.exchange(&[]).dropped, 3);
+}

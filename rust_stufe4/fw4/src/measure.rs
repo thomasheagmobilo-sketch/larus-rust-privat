@@ -46,14 +46,51 @@ fn poll() -> bool {
 
 /// Hauptschleife: auf den naechsten Zyklus warten; false = die IMU liefert nichts mehr
 pub fn wait(timeout_ms: u32) -> bool {
-    let (t, n) = (hw::millis(), unsafe { COUNT });
+    /// so oft hintereinander ohne Flanke lesen, dann gilt die IMU doch als ausgefallen
+    const WITHOUT_EDGE: u32 = 3;
+    static mut STUCK: u32 = 0;
+    let (mut t, n) = (hw::millis(), unsafe { COUNT });
+    let mut forced = false;
     loop {
         // der Zyklus kann auch in `background` gelaufen sein (WLAN-Verbindung auf der Karte)
-        if poll() || unsafe { COUNT } != n { return true; }
-        if hw::millis().wrapping_sub(t) >= timeout_ms { return false; }
+        if poll() || unsafe { COUNT } != n { if !forced { unsafe { STUCK = 0; } } return true; }
+        if hw::millis().wrapping_sub(t) >= timeout_ms {
+            // DRDY steht noch auf 1, weil nach einem Stau eine weitere Nachricht wartet: dann kommt keine neue Flanke
+            if forced || unsafe { STUCK } >= WITHOUT_EDGE || !mti::drdy_line() { unsafe { STUCK = 0; } return false; }
+            forced = true;
+            unsafe { STUCK += 1; }
+            mti::DRDY_EDGES.fetch_add(1, Ordering::Relaxed);
+            t = hw::millis();
+        }
         crate::background();
         // ein angefangener Mikrofon-Block wird Stueck fuer Stueck weitergerechnet, dazwischen wieder die IMU
         if !mic::busy() { cortex_m::asm::wfi(); }
+    }
+}
+
+/// Drucksensoren: je 10 ms ein Schritt, wie die eigenen Aufgaben der C++-Firmware
+unsafe fn pressures(s: &mut Sensors) {
+    if s.ms.poll() { state_set(MS5611_STATIC_AVAILABLE); } else { state_clear(MS5611_STATIC_AVAILABLE); }
+    match s.pitot.poll() {
+        pitot::PitotResult::Value(p) => { comm::observations.pitot_pressure = p; state_set(PITOT_SENSOR_AVAILABLE); }
+        pitot::PitotResult::Failed { available } => { if !available { comm::observations.pitot_pressure = 0.0; state_clear(PITOT_SENSOR_AVAILABLE); } }
+    }
+    if s.ms.pressure_octapascal > 0 { comm::observations.static_pressure = s.ms.pressure(); comm::observations.static_sensor_temperature = s.ms.temperature(); }
+}
+/// solange die IMU ausfaellt: Druecke und Spannung alle 10 ms aus den Warteschleifen (crate::background)
+pub fn without_imu() {
+    static mut LAST: u32 = 0;
+    static mut STEPS: u32 = 0;
+    unsafe {
+        let now = hw::millis();
+        if RUNNING || ACTIVE || now.wrapping_sub(LAST) < 10 { return; }
+        let Some(s) = SENSORS.as_mut() else { return };
+        LAST = now;
+        ACTIVE = true;
+        pressures(s);
+        STEPS = STEPS.wrapping_add(1);
+        if STEPS % 10 == 0 { comm::observations.supply_voltage = adc::supply_voltage(); }
+        ACTIVE = false;
     }
 }
 
@@ -63,14 +100,8 @@ unsafe fn cycle() {
     let (buf, v) = &mut IMU;
     mti::read_data(buf, v);
     state_set(MTI_SENSOR_AVAILABLE);
-    // Sensoren: je 100-Hz-Zyklus ein Schritt, wie die 10-ms-Aufgaben der C++-Firmware
-    if s.ms.poll() { state_set(MS5611_STATIC_AVAILABLE); } else { state_clear(MS5611_STATIC_AVAILABLE); }
-    match s.pitot.poll() {
-        pitot::PitotResult::Value(p) => { comm::observations.pitot_pressure = p; state_set(PITOT_SENSOR_AVAILABLE); }
-        pitot::PitotResult::Failed { available } => { if !available { comm::observations.pitot_pressure = 0.0; state_clear(PITOT_SENSOR_AVAILABLE); } }
-    }
     comm::observations.acc = v.acc; comm::observations.gyro = v.gyro; comm::observations.mag = v.mag;
-    if s.ms.pressure_octapascal > 0 { comm::observations.static_pressure = s.ms.pressure(); comm::observations.static_sensor_temperature = s.ms.temperature(); }
+    pressures(s);
     if CYCLES % 10 == 0 { comm::observations.supply_voltage = adc::supply_voltage(); }
     CYCLES += 1;
     gnss::poll();

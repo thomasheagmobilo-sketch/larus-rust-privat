@@ -4,6 +4,7 @@
 #![allow(static_mut_refs)]
 use crate::hw::{modify, put_hex, puts, rd, wr, RCC_APB1ENR};
 use core::mem::MaybeUninit;
+use core::sync::atomic::{AtomicU32, Ordering};
 use cortex_m_rt::{exception, ExceptionFrame};
 
 const WWDG_BASE: u32 = 0x4000_2C00;
@@ -61,7 +62,8 @@ impl CrashDump {
 
 fn checksum(d: &CrashDump) -> u32 {
     let p = d as *const CrashDump as *const u32;
-    let mut s = 0x1234_5678u32;
+    // die Firmware-Kennung gehoert dazu (uSD_helpers.cpp:239): ein Bericht der vorigen Firmware passt nicht zu dieser ELF-Datei
+    let mut s = 0x1234_5678u32 ^ crate::update::SW_VERSION;
     for i in 0..(core::mem::size_of::<CrashDump>() / 4 - 1) { s = s.rotate_left(5) ^ unsafe { core::ptr::read(p.add(i)) }; }
     s
 }
@@ -199,6 +201,8 @@ unsafe extern "C" fn systick(frame: *const [u32; 8]) {
         store(d);
         cortex_m::peripheral::SCB::sys_reset();
     }
+    let at = RESET_AT.load(Ordering::Relaxed);
+    if at != 0 && crate::hw::millis().wrapping_sub(at) as i32 >= 0 { cortex_m::peripheral::SCB::sys_reset(); }
     crate::gnss::tick();
 }
 
@@ -238,12 +242,21 @@ pub fn store_panic(file: &str, line: u32) {
     store(d);
 }
 
-/// Neustart auf Verlangen (C++: `user_initiated_reset` + ASSERT): der Bericht wird ein *.REBOOT
-pub fn user_reset(file: &str, line: u32) -> ! {
+/// Neustart auf Verlangen (C++: `user_initiated_reset` + ASSERT): der Bericht wird ein *.REBOOT.
+/// Hier nur vormerken: der Aufruf kommt aus dem Messzyklus, vielleicht mitten in einem Kartenzugriff. Die Hauptschleife schliesst erst
+/// das Log (storage.rs `shutdown`, wie uSD_handler.cpp:799); kommt sie nicht dazu, startet der SysTick nach `RESET_LIMIT_MS` neu.
+pub fn user_reset(file: &str, line: u32) {
+    if reset_requested() { return; }
     let mut d = blank(); d.kind = 5; d.info = line; d.ipsr = ipsr(); d.set_file(file);
     store(d);
+    RESET_AT.store(crate::hw::millis().wrapping_add(RESET_LIMIT_MS) | 1, Ordering::Relaxed);
+    #[cfg(not(feature = "sd"))]
     cortex_m::peripheral::SCB::sys_reset();
 }
+const RESET_LIMIT_MS: u32 = 3000;
+/// 0 = kein Neustart verlangt, sonst spaetester Zeitpunkt
+static RESET_AT: AtomicU32 = AtomicU32::new(0);
+pub fn reset_requested() -> bool { RESET_AT.load(Ordering::Relaxed) != 0 }
 
 /// Selbsttest (Feature crashtest): Watchdog bedienen, nach 3 s den ueber CRASH_TRIGGER gewaehlten Fehler ausloesen
 pub fn demo() -> ! {

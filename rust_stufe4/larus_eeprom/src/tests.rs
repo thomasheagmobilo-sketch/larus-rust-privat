@@ -183,3 +183,27 @@ fn legacy_conversion_matches_original() {
     }
     assert_eq!(out, include_str!("legacy_ref.txt").replace('\r', ""));
 }
+
+/// Schreibfehler beim Alt-Import: die alten Werte bleiben stehen, der naechste Versuch uebernimmt sie vollstaendig
+#[test]
+fn legacy_import_write_error_keeps_old_data() {
+    let table = [(1, 0.0), (30, 2.0), (40, 1.0)];
+    for (from, old_page) in [(PAGE_0, 0), (PAGE_1, 1), (0xE000, 1)] {
+        for at in 0..6 {
+            let mut m = Mem::new();
+            m.m[from] = 0xffff_0000;
+            m.m[from + 1] = 30 << 16 | 1000;
+            m.m[from + 2] = 40 << 16 | 3;
+            m.fail_at = Some(at);
+            let mut fs = EepromFs::<N>::new(0, 0);
+            assert_eq!(recover_and_initialize_flash(&mut fs, &mut m, &mut ImportLegacy(&table)), Err(RecoverError::Flash), "ab {from:x} bei {at}");
+            assert_eq!((m.m[from + 1], m.m[from + 2]), (30 << 16 | 1000, 40 << 16 | 3), "ab {from:x} bei {at}");
+            assert_eq!(m.erased[old_page], 0, "ab {from:x} bei {at}");
+            m.fail_at = None;
+            let mut fs = EepromFs::<N>::new(0, 0);
+            recover_and_initialize_flash(&mut fs, &mut m, &mut ImportLegacy(&table)).unwrap();
+            assert_eq!(get(&fs, &m, 30), Some([(1000.0f32 / 655.36).to_bits()]));
+            assert_eq!(get(&fs, &m, 40), Some([3.0f32.to_bits()]));
+        }
+    }
+}

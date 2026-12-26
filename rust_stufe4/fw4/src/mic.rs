@@ -162,7 +162,8 @@ fn fetch(m: &mut Mic) {
     let missed = halves.wrapping_sub(m.seen) - 1;
     m.seen = halves;
     m.last = now;
-    if now >= LOST_AFTER_MS { unsafe { MIC_LOST = MIC_LOST.saturating_add(missed); } }
+    // je verspaetetem Aufwachen 1, wie microphone_driver.cpp:214
+    if now >= LOST_AFTER_MS && missed != 0 { unsafe { MIC_LOST = MIC_LOST.saturating_add(1); } }
     // die Haelfte, in die die DMA gerade nicht schreibt, ist die letzte fertige
     let from = if rd(STREAM + 4) > HALF as u32 { HALF } else { 0 };
     compiler_fence(Ordering::SeqCst);

@@ -35,7 +35,8 @@ pub struct CanBridge {
     status: u8,
     sent: u16,
     rejected: u16,
-    wait_since: Option<u32>,
+    /// Beginn des Wartens auf freie Postfaecher und letzter Versuch
+    wait_since: Option<(u32, u32)>,
 }
 
 impl CanBridge {
@@ -67,6 +68,9 @@ impl CanBridge {
         f[12..20].copy_from_slice(data);
         self.count += 1;
     }
+
+    /// Rahmen, die schon vor `capture` verloren gingen
+    pub fn lost(&mut self, n: u32) { if self.active { self.dropped = self.dropped.wrapping_add(n); } }
 
     /// Erster Teil von `can_bridge_exchange`: Anfrage (ohne CRC32) pruefen und uebernehmen.
     /// false: Anfrage fehlerhaft, nichts geschieht.
@@ -145,8 +149,11 @@ impl CanBridge {
         if id > 0x7FF || dlc > 8 { return Some(can_status::INVALID); }
         if self.tokens == 0 { return Some(can_status::RATE_LIMITED); }
         if !bus.tx_mailboxes_empty() {
-            let since = *self.wait_since.get_or_insert(now);
+            // Lag der letzte Versuch laenger zurueck (Kartenzugriff, Messzyklus), hat niemand die Postfaecher beobachtet: neu warten.
+            // Das Original prueft jede Millisekunde (CAN_bridge.cpp:81).
+            let since = match self.wait_since { Some((since, last)) if now.wrapping_sub(last) <= 2 => since, _ => now };
             if now.wrapping_sub(since) >= TX_IDLE_TIMEOUT_MS { return Some(can_status::BUS_BUSY); }
+            self.wait_since = Some((since, now));
             return None;
         }
         self.wait_since = None;

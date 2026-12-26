@@ -49,9 +49,12 @@ impl Ms5611 {
     }
 
     fn read24(&self) -> Option<u32> {
+        self.try_read24().ok()
+    }
+    fn try_read24(&self) -> Result<u32, i2c::I2cError> {
         let mut b = [0u8; 3];
-        i2c::read_register(bus(), ADDR, 0x00, &mut b).ok()?;
-        Some(((b[0] as u32) << 16) | ((b[1] as u32) << 8) | b[2] as u32)
+        i2c::read_register(bus(), ADDR, 0x00, &mut b)?;
+        Ok(((b[0] as u32) << 16) | ((b[1] as u32) << 8) | b[2] as u32)
     }
     fn start_conv(&mut self, cmd: u8) -> bool { self.conv_start = micros(); i2c::write(bus(), ADDR, &[CMD_CONV | cmd]).is_ok() }
     fn start_pressure(&mut self) -> bool { self.start_conv(D1_4096 & 0x0f) }
@@ -161,7 +164,12 @@ impl Ms5611 {
         let mut tmp = 0xffff_ffffu32;
         let mut errors = 0;
         while tmp == 0xffff_ffff {
-            tmp = self.read24().unwrap_or(0xffff_ffff);
+            tmp = match self.try_read24() {
+                Ok(v) => v,
+                // klemmender Bus: Wiederholen kostet nur Messzyklen, der Neuanlauf gibt den Bus frei (free_bus)
+                Err(i2c::I2cError::Timeout) => return false,
+                Err(_) => 0xffff_ffff,
+            };
             errors += 1;
             if errors > 4 { return false; }
         }

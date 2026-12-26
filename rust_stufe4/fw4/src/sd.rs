@@ -40,8 +40,18 @@ static mut INIT_START: u32 = 0;
 
 pub fn init() -> bool {
     let mut r = init_start();
-    while r == Init::Busy { crate::hw::wdt_feed(); r = init_poll(); }
+    // zwischen den Abfragen ruht der Bus: ein Anlauf mitten im Flug haelt die Messung nicht an
+    while r == Init::Busy { crate::hw::wdt_feed(); crate::measure::poll_nested(); r = init_poll(); }
     r == Init::Ready
+}
+/// Kennung (CID) der zuletzt angemeldeten Karte
+static mut CID: [u32; 4] = [0; 4];
+/// Neuer Anlauf nach einem Fehler; true nur, wenn es noch dieselbe Karte ist. Eine offene Datei darf nie auf einer anderen landen.
+pub fn reconnect_same_card() -> bool {
+    let before = unsafe { CID };
+    if init() && unsafe { CID } == before { return true; }
+    invalidate();
+    false
 }
 /// Karte gilt als abgemeldet, bis ein neuer Anlauf gelingt; Zugriffe scheitern bis dahin sofort statt mit Zeitueberschreitung
 pub fn invalidate() { unsafe { READY = false; SD_STATUS = 0; } }
@@ -75,6 +85,7 @@ pub fn init_poll() -> Init {
 fn init_finish(ocr: u32) -> bool {
     unsafe { SDHC = ocr & (1 << 30) != 0; }
     if command(2, 0, 3).is_err() { return false; }
+    unsafe { CID = [rd(RESP1), rd(SDIO + 0x18), rd(SDIO + 0x1C), rd(SDIO + 0x20)]; }
     if command(3, 0, 1).is_err() { return false; }
     let rca = rd(RESP1) >> 16;
     unsafe { RCA = rca; }
@@ -113,7 +124,7 @@ fn with_retry(mut f: impl FnMut() -> bool) -> bool {
         crate::measure::poll_nested();      // zwischen zwei Bloecken ruht der Bus
         if f() { return true; }
         unsafe { SD_RETRIES += 1; }
-        if millis().wrapping_sub(t) > 1000 || !wait_tran() { break; }
+        if millis().wrapping_sub(t) > 1000 || !wait_tran(500) { break; }
     }
     invalidate();
     false
@@ -121,17 +132,25 @@ fn with_retry(mut f: impl FnMut() -> bool) -> bool {
 /// wiederholte Bloecke
 #[no_mangle] pub static mut SD_RETRIES: u32 = 0;
 
+/// bis zum ersten Datenwort (SD-Spezifikation: Lesen hoechstens 100 ms); waehrenddessen kann kein Messzyklus laufen, der FIFO liefe ueber
+const READ_MS: u32 = 150;
+/// Die Karte darf beim Schreiben lange beschaeftigt sein: der Messzyklus laeuft weiter. C++ wartet 30 s (sd_diskio.c:61); hier genuegt
+/// weniger, nach 2 s ist der Zwischenspeicher voll und das Log geht ohnehin in einer neuen Datei weiter.
+const WRITE_MS: u32 = 10_000;
+
 fn read_block(sector: u32, out: &mut [u8]) -> bool {
+    // Reste eines abgebrochenen Blocks (RXOVERR) wuerden sonst als erste Worte gelesen
+    for _ in 0..64 { if rd(STA) & (1 << 21) == 0 { break; } let _ = rd(FIFO); }
     wr(DTIMER, 0xFFFF_FFFF); wr(DLEN, 512);
     wr(DCTRL, 1 | (1 << 1) | (9 << 4));       // DTEN, Richtung Karte->Host, 512 Byte
     if command(17, addr(sector), 1).is_err() { return false; }
     let t = millis();
     for i in 0..128 {
-        while rd(STA) & (1 << 21) == 0 { if data_error() { return false; } if millis().wrapping_sub(t) > 500 { return false; } }
+        while rd(STA) & (1 << 21) == 0 { if data_error() { return false; } if millis().wrapping_sub(t) > READ_MS { return false; } }
         let w = rd(FIFO);
         out[4 * i..4 * i + 4].copy_from_slice(&w.to_le_bytes());
     }
-    while rd(STA) & (1 << 10) == 0 { if data_error() { return false; } if millis().wrapping_sub(t) > 500 { return false; } }
+    while rd(STA) & (1 << 10) == 0 { if data_error() { return false; } if millis().wrapping_sub(t) > READ_MS { return false; } }
     if data_error() { return false; }
     wr(ICR, ICR_ALL);
     true
@@ -145,15 +164,19 @@ fn write_block(sector: u32, data: &[u8]) -> bool {
         while rd(STA) & (1 << 14) == 0 && rd(STA) & (1 << 18) == 0 { if data_error() { return false; } if millis().wrapping_sub(t) > 500 { return false; } }
         wr(FIFO, u32::from_le_bytes([data[4 * i], data[4 * i + 1], data[4 * i + 2], data[4 * i + 3]]));
     }
-    while rd(STA) & (1 << 10) == 0 { if data_error() { return false; } if millis().wrapping_sub(t) > 500 { return false; } }
+    // DBCKEND kommt erst, wenn die Karte nicht mehr beschaeftigt ist (RM0090, DPSM "Busy"). Der FIFO ist gefuellt: weiter messen.
+    while rd(STA) & (1 << 10) == 0 {
+        if data_error() { return false; }
+        crate::hw::wdt_feed();
+        crate::measure::poll_nested();
+        if millis().wrapping_sub(t) > WRITE_MS { return false; }
+    }
     if data_error() { return false; }
     wr(ICR, ICR_ALL);
-    // Programmierzeit der Karte abwarten (CMD13, Zustand "tran"). Zeitlimit nach SD-Spezifikation (Schreib-Busy SDHC 250 ms,
-    // SDXC 500 ms). Vorher 1000 Abfragen: bei 24 MHz dauert CMD13 samt Antwort nur ca. 7 us -> nach ca. 7-10 ms "Fehler",
-    // und ein Schreibfehler beendet das Log fuer den ganzen Flug.
-    wait_tran()
+    // Programmierzeit der Karte abwarten (CMD13, Zustand "tran")
+    wait_tran(WRITE_MS)
 }
-fn wait_tran() -> bool {
+fn wait_tran(limit: u32) -> bool {
     let rca = unsafe { RCA };
     let t = millis();
     // Pruefstand: jeder 100. Block braucht 300 ms, wie eine Karte beim internen Aufraeumen
@@ -164,8 +187,9 @@ fn wait_tran() -> bool {
     loop {
         if command(13, rca << 16, 1).is_err() { return false; }
         if (rd(RESP1) >> 9) & 0xF == 4 && millis().wrapping_sub(t) >= hold { return true; }
+        crate::hw::wdt_feed();
         crate::measure::poll_nested();      // die Karte schreibt noch: Messung weiterlaufen lassen
-        if millis().wrapping_sub(t) > 500 { return false; }
+        if millis().wrapping_sub(t) > limit { return false; }
     }
 }
 

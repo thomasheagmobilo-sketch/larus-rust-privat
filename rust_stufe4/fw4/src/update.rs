@@ -9,6 +9,7 @@ use larus_update::{install, STAGING_ADDR, STAGING_SIZE};
 /// Feature updatetest: dieselbe Firmware als 200.0.0, damit der Renode-Test "update" ein neueres Image hat
 pub const SW_VERSION: u32 = if cfg!(feature = "updatetest") { 200 << 24 } else {
     (number(env!("CARGO_PKG_VERSION_MAJOR")) << 24) | (number(env!("CARGO_PKG_VERSION_MINOR")) << 16) | (number(env!("CARGO_PKG_VERSION_PATCH")) << 8)
+        | number(env!("LARUS_BUILD"))   // Bauzaehler (build.rs): sonst gilt ein neuer Bau derselben Version als schon installiert
 };
 const fn number(s: &str) -> u32 {
     let (b, mut i, mut v) = (s.as_bytes(), 0, 0);
@@ -45,6 +46,9 @@ pub fn at_start() {
     wr(0xE000_E010, 0);                                          // SysTick aus
     for i in 0..3 { wr(0xE000_E180 + 4 * i, !0); wr(0xE000_E280 + 4 * i, !0); }
     wr(0xE000_ED04, 1 << 25);                                    // wartenden SysTick loeschen
+    // Reset-Flags jetzt loeschen (uSD_handler.cpp:379 tut es vor dem Sprung): stuende PORRSTF nach einer gescheiterten Kopie noch,
+    // gaelte der naechste Start wieder als Einschalten, der Merker finge bei 0 an und die Box startete endlos neu
+    wr(RCC_CSR, rd(RCC_CSR) | 1 << 24);
     crate::flash::InternalFlash.clear_errors();                  // alte Fehlerbits brechen die Routine nach dem ersten Sektor ab
     cortex_m::asm::dsb();
     cortex_m::asm::isb();

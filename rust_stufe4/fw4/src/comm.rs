@@ -307,15 +307,18 @@ pub fn cycle() {
     // externe Befehle, hoechstens einer je Zyklus
     if let Some(command) = unsafe { crate::cmd::COMMANDS.receive() } {
         signal_event(larus_cmd::command_event(command));
-        if o.on_command(Command::from_index(command as u32), &coords(), &m) { configuration_changed(); }
+        if o.on_command(Command::from_index(command as u32), &coords(), &m) { o.host.save(); configuration_changed(); }
     }
     // neue Einbauwinkel: nicht im Flug, die Merke wartet bis zur Landung
     if !crate::cmd::airborne() && unsafe { core::mem::take(&mut crate::cmd::ORIENTATION_CHANGED) } {
         o.initialize_before_measurement();
         o.initialize_after_first_measurement(&coords(), &m);
+        // die mitgedrehte Kompass-Matrix gleich ins EEPROM (sensor_orientation_setup.cpp:103): neue Winkel mit alter Matrix nach
+        // einem Ausschalten ergaeben einen falschen Kurs
+        o.host.save();
         configuration_changed();
     }
-    if o.manage_attitude_setup_in_progress(&m.acc) { configuration_changed(); }
+    if o.manage_attitude_setup_in_progress(&m.acc) { o.host.save(); configuration_changed(); }
     calculate_compass(o);
     st.sync10 -= 1;
     if st.sync10 == 0 {

@@ -382,20 +382,21 @@ pub fn file_system_page_swap<F: Flash, const N: usize>(fs: &mut EepromFs<N>, f: 
 pub trait LegacyImport<F: Flash, const N: usize> {
     /// false: der Aufrufer kann das alte Format nicht lesen; dann wird nichts geloescht, was solche Daten enthaelt
     fn can_import(&self) -> bool { true }
-    fn import(&mut self, fs: &mut EepromFs<N>, f: &mut F, from_word: usize, words: usize);
+    /// Err: Schreibfehler; der Aufrufer laesst die alten Daten dann stehen (C++: ASSERT in FLASH_write, vor dem Loeschen)
+    fn import(&mut self, fs: &mut EepromFs<N>, f: &mut F, from_word: usize, words: usize) -> Result<(), RecoverError>;
 }
 /// Nur fuer den Vergleich mit dem C++-Pruefstand: zaehlt den Aufruf und uebernimmt nichts (wie der dortige Stub). Die alten Daten
 /// sind danach geloescht, deshalb nicht in der Firmware verwenden: dort gilt `ImportLegacy`.
 pub struct NoLegacy(pub u32);
 impl<F: Flash, const N: usize> LegacyImport<F, N> for NoLegacy {
-    fn import(&mut self, _fs: &mut EepromFs<N>, _f: &mut F, _from: usize, _words: usize) { self.0 += 1; }
+    fn import(&mut self, _fs: &mut EepromFs<N>, _f: &mut F, _from: usize, _words: usize) -> Result<(), RecoverError> { self.0 += 1; Ok(()) }
 }
 
 /// Aufrufer ohne Parametertabelle: alte Daten unangetastet lassen (`RecoverError::LegacyData`).
 pub struct RefuseLegacy;
 impl<F: Flash, const N: usize> LegacyImport<F, N> for RefuseLegacy {
     fn can_import(&self) -> bool { false }
-    fn import(&mut self, _fs: &mut EepromFs<N>, _f: &mut F, _from: usize, _words: usize) {}
+    fn import(&mut self, _fs: &mut EepromFs<N>, _f: &mut F, _from: usize, _words: usize) -> Result<(), RecoverError> { Ok(()) }
 }
 
 /// Enthaelt der Bereich hinter dem Statuswort Saetze? (Nur Nullen oder geloescht: leerer Speicher, etwa im Simulator.)
@@ -431,19 +432,19 @@ pub fn recover_and_initialize_flash<F: Flash, const N: usize, L: LegacyImport<F,
     if lo16(f, 0xE000) == 0 && rd(f, PAGE_1) == ERASED_WORD && rd(f, PAGE_1 + 1) == ERASED_WORD {
         erase_sector(f, 0)?;
         fs.set_memory_virgin(PAGE_0, PAGE_0 + PAGE_WORDS);
-        legacy.import(fs, f, 0xE000, 0x2000);
+        legacy.import(fs, f, 0xE000, 0x2000)?;
         erase_sector(f, 1)?;
         return Ok(());
     } else if lo16(f, PAGE_0) == 0 {
         erase_sector(f, 1)?;
         fs.set_memory_virgin(PAGE_1, PAGE_1 + PAGE_WORDS);
-        legacy.import(fs, f, PAGE_0, PAGE_WORDS);
+        legacy.import(fs, f, PAGE_0, PAGE_WORDS)?;
         erase_sector(f, 0)?;
         return Ok(());
     } else if lo16(f, PAGE_1) == 0 {
         erase_sector(f, 0)?;
         fs.set_memory_virgin(PAGE_0, PAGE_0 + PAGE_WORDS);
-        legacy.import(fs, f, PAGE_1, PAGE_WORDS);
+        legacy.import(fs, f, PAGE_1, PAGE_WORDS)?;
         erase_sector(f, 1)?;
         return Ok(());
     } else if rd(f, PAGE_1) != ERASED_WORD {

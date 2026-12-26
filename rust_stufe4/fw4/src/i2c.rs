@@ -11,7 +11,8 @@ const SB: u32 = 1 << 0; const ADDR: u32 = 1 << 1; const BTF: u32 = 1 << 2; const
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum I2cError { Timeout, Nack }
 
-const TIMEOUT_MS: u32 = 5;
+/// wie i2c.c:207 (2 ms); ein Zugriff dauert unter 0,3 ms. Laengeres Warten kostete IMU-Messungen, hier gibt es keine eigene Aufgabe.
+const TIMEOUT_MS: u32 = 2;
 
 /// I2Cx_ResolveStuckSlave (Drivers/Custom/i2c.c): haelt ein Sensor die Datenleitung auf 0, hoechstens 20 Takte von Hand geben
 fn free_bus(scl: u32, sda: u32) {

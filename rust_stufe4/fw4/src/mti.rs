@@ -66,7 +66,15 @@ fn xfer(b: u8) -> u8 {
     rd(SPI1 + 0xC) as u8
 }
 
-fn cs(low: bool) { gpio_write(GPIOA, CS, !low); }
+/// Freigeben erst, wenn das letzte Bit draussen ist (BSY), danach Pause: das Original hat zwischen zwei Uebertragungen DMA-Ende,
+/// Interrupt und Aufgabenwechsel (spi.cpp:79), die IMU braucht Zeit, bis sie den naechsten Auftrag annimmt.
+fn cs(low: bool) {
+    if low { gpio_write(GPIOA, CS, false); return; }
+    let mut n = 0u32;
+    while rd(SPI1 + 8) & (1 << 7) != 0 { n += 1; if n > 1000 { break; } }
+    gpio_write(GPIOA, CS, true);
+    cortex_m::asm::delay(168 * 10);
+}
 
 /// Steuernachricht (Opcode 3): MID, LEN, Daten, Pruefsumme
 pub fn send_xbus(mid: u8, data: &[u8]) {
