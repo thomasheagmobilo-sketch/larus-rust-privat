@@ -162,6 +162,9 @@ const FMPIE0: u32 = 1 << 1;
 #[no_mangle]
 pub extern "C" fn CAN1_RX0() {
     while let Some((id, dlc, data)) = recv(CAN1) {
+        // die Bruecke bekommt alle Rahmen (CAN_distributor.cpp: vor der Verteilung)
+        #[cfg(feature = "sd")]
+        capture(id, dlc, &data, 0);
         if (id & 0x40F) != 0x402 && id != 0x070 { continue; }
         unsafe { if !RX.send(CanFrame { id, dlc: dlc as u16, data }) { CAN_RX_DROPPED += 1; } }
     }
@@ -204,9 +207,15 @@ unsafe fn refill() {
 }
 /// Nach einem Busfehler wird wie im Original verworfen (gezaehlt), bis der Bus neu anlaeuft
 pub fn enqueue(id: u16, dlc: u8, d: &[u8; 8]) {
+    // wie CAN_send: nur was wirklich auf den Bus geht, sieht die Bruecke
+    let _sent = push(id, dlc, d);
+    #[cfg(feature = "sd")]
+    if _sent { capture(id, dlc, d, larus_link::protocol::CAN_FLAG_TX); }
+}
+fn push(id: u16, dlc: u8, d: &[u8; 8]) -> bool {
     cortex_m::interrupt::free(|_| unsafe {
         let next = (TX.head + 1) % QUEUE;
-        if LOCKED.load(Ordering::Relaxed) || next == TX.tail { CAN_DROPPED += 1; return; }
+        if LOCKED.load(Ordering::Relaxed) || next == TX.tail { CAN_DROPPED += 1; return false; }
         TX.f[TX.head] = Frame { id, dlc, d: *d };
         TX.head = next;
         CAN_SENT += 1;
@@ -214,7 +223,8 @@ pub fn enqueue(id: u16, dlc: u8, d: &[u8; 8]) {
         if used > CAN_QUEUE_PEAK { CAN_QUEUE_PEAK = used; }
         modify(IER, 0, TMEIE);
         refill();
-    });
+        true
+    })
 }
 #[no_mangle]
 pub extern "C" fn CAN1_TX() {
@@ -231,3 +241,29 @@ pub extern "C" fn CAN1_SCE() {
     LOCKED_SINCE.store(millis(), Ordering::Relaxed);
     LOCKED.store(true, Ordering::Relaxed);
 }
+
+// ---- CAN-Bruecke (link.rs) ----
+#[cfg(feature = "sd")]
+pub fn ready() -> bool { !LOCKED.load(Ordering::Relaxed) }
+/// `CAN_driver.send(p, 0)`: ohne Rueckgabe an die Bruecke
+#[cfg(feature = "sd")]
+pub fn send_unechoed(id: u16, dlc: u8, d: &[u8; 8]) -> bool { push(id, dlc, d) }
+#[cfg(feature = "sd")]
+pub fn tx_mailboxes_empty() -> bool { (rd(CAN1 + 8) >> 26) & 7 == 7 }
+/// `can_bridge_active`
+#[cfg(feature = "sd")]
+pub static BRIDGE: AtomicBool = AtomicBool::new(false);
+#[cfg(feature = "sd")]
+#[derive(Clone, Copy)]
+pub struct Captured { pub ms: u32, pub id: u16, pub dlc: u8, pub data: [u8; 8], pub flags: u8 }
+/// wie `capture_queue` 128 Plaetze
+#[cfg(feature = "sd")]
+static mut CAPTURE: Fifo<Captured, 128> = Fifo::new();
+#[cfg(feature = "sd")]
+fn capture(id: u16, dlc: u8, data: &[u8; 8], flags: u8) {
+    if !BRIDGE.load(Ordering::Relaxed) { return; }
+    let f = Captured { ms: millis(), id, dlc, data: *data, flags };
+    cortex_m::interrupt::free(|_| unsafe { let _ = CAPTURE.send(f); });
+}
+#[cfg(feature = "sd")]
+pub fn take_captured() -> Option<Captured> { cortex_m::interrupt::free(|_| unsafe { CAPTURE.receive() }) }

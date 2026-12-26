@@ -1,8 +1,11 @@
 //! Speicher-Teil der Gesamtfirmware (Feature sd): ini lesen, Absturzbericht schreiben, .lrsx-Log mitschreiben.
 //! Ablauf wie uSD_handler.cpp, aber vereinfacht: kein eigener Logger-Task und kein Doppelpuffer; `f_write` laeuft in der Hauptschleife.
 //! Nach einem Kartenfehler wird die Karte wie in `recover_card` neu angemeldet und eine neue Datei begonnen, in Schritten je Zyklus.
+//! Sperre zur WLAN-Verbindung (fatfs_lock): beim Loggen gehoert die Karte dem Logger (`logging_active`), waehrend einer
+//! Uebertragung (`LINK_LOCK`) wartet er.
 #![allow(static_mut_refs)]
 use alloc::vec::Vec;
+use larus_link::Flags;
 use crate::comm;
 use crate::hw::{millis, puts, put_u32, rd};
 use crate::sd::{self, Init};
@@ -32,6 +35,18 @@ const LOG_FAILURE_LIMIT: u32 = 5;
 /// Pause vor dem neuen Anlauf nach einem Fehler; ohne Karte seltener fragen
 const RETRY_MS: u32 = 2_000;
 const NO_CARD_MS: u32 = 5_000;
+/// SD_FULL_RETRY_ITERATIONS
+const SD_FULL_RETRY_MS: u32 = 10_000;
+
+/// die globalen Flags aus uSD_handler.cpp
+pub static mut FLAGS: Flags = Flags { airborne: false, logging_active: false, logging_paused_by_user: false,
+    logging_force_start: false, logging_stopped_sd_full: false, logger_directory_created: false, crash_pending: false };
+/// `sd_card_mounted`
+pub static mut MOUNTED: bool = false;
+/// die WLAN-Verbindung haelt die Karte
+pub static mut LINK_LOCK: bool = false;
+/// der Logger arbeitet gerade (seine Kartenzugriffe koennen in Warteschleifen fuehren)
+pub static mut BUSY: bool = false;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum State {
@@ -44,20 +59,24 @@ enum State {
     /// aufgegeben (LOG_FAILURE_LIMIT)
     Dead,
 }
-pub struct Storage { state: State, log: Option<LogFile>, failures: u32, old_state: u32, events: u32, sync: u32 }
+pub struct Storage { state: State, log: Option<LogFile>, failures: u32, old_state: u32, events: u32, sync: u32, full_since: Option<u32>, was_airborne: bool }
 /// Zahl der begonnenen Log-Dateien
 #[no_mangle] pub static mut SDLOG_FILES: u32 = 0;
 
 /// Nach config::init(), vor dem Organizer: Karte starten, alten Absturz melden, ini anwenden
 /// (die ini wirkt nur beim Start, deshalb hier bis zu 3 Anlaeufe; danach versucht es `cycle` weiter)
 pub fn start() -> Storage {
-    let mut s = Storage { state: State::Ready, log: None, failures: 0, old_state: 0, events: 0, sync: 0 };
+    let mut s = Storage { state: State::Ready, log: None, failures: 0, old_state: 0, events: 0, sync: 0, full_since: None, was_airborne: false };
     if !(0..3).any(|_| sd::init()) {
         puts("SD fehlt: vorerst kein Log, keine ini\r\n");
         s.pause(NO_CARD_MS);
         return s;
     }
     card_ready();
+    // Freiplatz jetzt zaehlen: ohne gueltiges FSINFO liest f_getfree die ganze FAT (Sekunden). Danach merkt FatFs sich den Wert,
+    // und die Pruefung vor jeder neuen Log-Datei haelt die 100-Hz-Schleife nicht an.
+    let _ = crate::link::has_room_for_logging();
+    // Platz fuer das Installieren eines Updates von der Karte (`read_software_update`, uSD_helpers.cpp): noch nicht gebaut
     if crate::config::read_ini_from_sd() { puts("ini angewendet\r\n"); }
     s
 }
@@ -72,7 +91,11 @@ fn card_ready() {
         if rc == 0 { crate::crash::written(); }
         puts("CRASHDUMP geschrieben rc="); put_u32(rc as u32); puts("\r\n");
     }
-    unsafe { larus_mkdir(b"logger\0".as_ptr()); }
+    unsafe {
+        FLAGS.logger_directory_created = larus_mkdir(b"logger\0".as_ptr()) == 0;
+        FLAGS.logging_stopped_sd_full = false;   // vielleicht eine andere Karte
+        MOUNTED = true;
+    }
 }
 
 impl Storage {
@@ -80,11 +103,25 @@ impl Storage {
     /// Schreibfehler: Datei wenn moeglich schliessen, Karte abmelden, spaeter neu anlaufen
     fn failed(&mut self) {
         if let Some(mut f) = self.log.take() { f.close(); }
-        unsafe { SDLOG_ERRORS += 1; larus_unmount(); }
+        unsafe { SDLOG_ERRORS += 1; larus_unmount(); FLAGS.logging_active = false; MOUNTED = false; }
         sd::invalidate();
         self.failures += 1;
         if self.failures >= LOG_FAILURE_LIMIT { puts("Log: aufgegeben\r\n"); self.state = State::Dead; }
         else { puts("Log: Fehler, neuer Anlauf\r\n"); self.pause(RETRY_MS); }
+    }
+    /// ohne Schreibfehler verloren (ein Zugriff der Verbindung schlug fehl): abmelden und neu anlaufen
+    fn lost(&mut self) {
+        unsafe { larus_unmount(); MOUNTED = false; }
+        sd::invalidate();
+        self.full_since = None;
+        self.pause(NO_CARD_MS);
+    }
+    /// Datei ordentlich schliessen (Landung, Pause durch den Nutzer)
+    fn finish(&mut self) {
+        let ok = self.log.take().map_or(true, |mut f| f.close());
+        unsafe { FLAGS.logging_active = false; }
+        self.state = State::Ready;
+        if !ok { self.failed(); }
     }
     fn init_result(&mut self, r: Init) {
         match r {
@@ -95,6 +132,14 @@ impl Storage {
         }
     }
     fn open(&mut self) {
+        unsafe { FLAGS.logging_force_start = false; comm::LANDED = false; }
+        if !crate::link::has_room_for_logging() {
+            unsafe { FLAGS.logging_stopped_sd_full = true; }
+            self.full_since = Some(millis());
+            return;
+        }
+        unsafe { FLAGS.logging_stopped_sd_full = false; }
+        self.full_since = None;
         let b = unsafe { &(*(&raw const comm::coordinates)).0 };
         let t = sdlog::unix_time(b[36], b[37], b[38], b[39], b[40], b[41]);
         let mut name = [0u8; 40];
@@ -125,17 +170,31 @@ impl Storage {
         self.log = Some(f);
         self.sync = 0;
         self.state = State::Logging;
-        unsafe { SDLOG_FILES += 1; }
+        unsafe { FLAGS.logging_active = true; SDLOG_FILES += 1; }
         puts("Log offen\r\n");
     }
 
     /// je 100-Hz-Zyklus nach dem Organizer; `new_gnss`: in diesem Zyklus kamen neue GNSS-Daten
     pub fn cycle(&mut self, new_gnss: bool) {
+        unsafe { BUSY = true; }
+        self.step(new_gnss);
+        unsafe { BUSY = false; }
+    }
+    fn step(&mut self, new_gnss: bool) {
+        let airborne = crate::cmd::airborne();
+        // eine vergessene Pause darf den naechsten Flug nicht kosten
+        if airborne && !self.was_airborne && self.state != State::Logging { unsafe { FLAGS.logging_paused_by_user = false; } }
+        self.was_airborne = airborne;
+        let landed = unsafe { core::mem::take(&mut comm::LANDED) };
+        if unsafe { LINK_LOCK } { return; }
         match self.state {
             State::Logging => {}
             State::Ready => {
+                if !sd::ready() { self.lost(); return; }
+                let waiting = unsafe { FLAGS.logging_paused_by_user }
+                    || self.full_since.is_some_and(|t| millis().wrapping_sub(t) < SD_FULL_RETRY_MS);
                 // wie das Original ohne Zeitgrenze: ohne Fix gibt es keinen Dateinamen
-                if unsafe { (*(&raw const comm::coordinates)).0[43] & 1 != 0 } { self.open(); }
+                if !waiting && unsafe { (*(&raw const comm::coordinates)).0[43] & 1 != 0 } { self.open(); }
                 return;
             }
             State::Pause { since, ms } => { if millis().wrapping_sub(since) >= ms { let r = sd::init_start(); self.init_result(r); } return; }
@@ -186,5 +245,6 @@ impl Storage {
             SDLOG_MAX_MS = SDLOG_MAX_MS.max(millis().wrapping_sub(t0));
         }
         if !ok { self.failed(); }
+        else if landed || unsafe { FLAGS.logging_paused_by_user } { self.finish(); }
     }
 }

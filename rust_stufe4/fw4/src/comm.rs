@@ -59,6 +59,8 @@ impl FwHost {
 pub fn signal_event(code: u32) { unsafe { LAST_EVENT = code; EVENT_RING[LOGGER_EVENTS as usize % EVENTS] = code; LOGGER_EVENTS = LOGGER_EVENTS.wrapping_add(1); } }
 /// `write_configuration_data_now`: der Logger schreibt die Kopfsaetze samt EEPROM erneut
 pub static mut write_configuration_data_now: bool = false;
+/// `perform_after_landing_actions`: der Logger schliesst die Datei und beginnt eine neue
+pub static mut LANDED: bool = false;
 /// Empfaenger laut Konfiguration, beim Start festgelegt
 pub fn receiver() -> Receiver { unsafe { STATE.receiver } }
 
@@ -319,7 +321,7 @@ pub fn cycle() {
     if st.sync10 == 0 {
         st.sync10 = 10;
         let c = coords();
-        if o.update_at_10hz(&c, &m) { o.host.save(); }
+        if o.update_at_10hz(&c, &m) { o.host.save(); unsafe { LANDED = true; } }
     }
     report(&o.report_data());
 }

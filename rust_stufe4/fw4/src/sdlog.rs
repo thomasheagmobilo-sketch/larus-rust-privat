@@ -128,6 +128,20 @@ pub fn write_crash_report(d: &CrashDump, time: u32, hw_id: u32) -> i32 {
     unsafe { larus_file_put(name.as_ptr(), buf.as_ptr(), n as u32) }
 }
 
+/// `write_reboot_report`: <Zeit>.REBOOT sofort schreiben (der Bericht im RAM ueberlebt eine neue Firmware nicht)
+pub fn write_reboot_report(reason: &str) {
+    let c = unsafe { &(*(&raw const crate::comm::coordinates)).0 };
+    let t = if c[43] & 1 != 0 && c[36] != 0 { unix_time(c[36], c[37], c[38], c[39], c[40], c[41]) } else { 0 };
+    let mut name = [0u8; 40];
+    format_time(&mut name, t, ".REBOOT");
+    let mut x = Txt { b: [0; 768], n: 0 };
+    x.s("Firmware: "); x.s(FW_STRING); x.nl();
+    x.s("Time:     "); x.s(if t != 0 { "GNSS" } else { "unknown" }); x.nl();
+    x.s("Reboot:   "); x.s(reason); x.nl();
+    x.s("Hardware: "); x.x(crate::hw::rd(0x1FFF_7A10)); x.nl();
+    if unsafe { larus_file_put(name.as_ptr(), x.b.as_ptr(), x.n as u32) } != 0 { puts("REBOOT-Bericht: Fehler\r\n"); }
+}
+
 // ---------------- Selbsttest ----------------
 #[cfg(feature = "logtest")]
 fn w(c: u32, k: u32) -> u32 { c.wrapping_mul(0x9E37_79B1) ^ k.wrapping_mul(0x85EB_CA6B) ^ 0x1234 }

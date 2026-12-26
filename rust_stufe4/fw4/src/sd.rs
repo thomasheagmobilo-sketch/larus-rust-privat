@@ -45,6 +45,8 @@ pub fn init() -> bool {
 }
 /// Karte gilt als abgemeldet, bis ein neuer Anlauf gelingt; Zugriffe scheitern bis dahin sofort statt mit Zeitueberschreitung
 pub fn invalidate() { unsafe { READY = false; SD_STATUS = 0; } }
+/// false: nicht angemeldet oder nach Fehlern aufgegeben
+pub fn ready() -> bool { unsafe { READY } }
 
 /// Anlauf beginnen: Schnittstelle neu starten, CMD0, CMD8. Danach `init_poll` bis zum Ende aufrufen (die Karte braucht dafuer bis zu 1 s).
 pub fn init_start() -> Init {
@@ -77,10 +79,16 @@ fn init_finish(ocr: u32) -> bool {
     let rca = rd(RESP1) >> 16;
     unsafe { RCA = rca; }
     if command(9, rca << 16, 3).is_err() { return false; }
-    // CSD Version 2: C_SIZE = Bits 69:48
-    let (r2, r3) = (rd(SDIO + 0x18), rd(SDIO + 0x1C));
-    let c_size = ((r2 & 0x3F) << 16) | (r3 >> 16);
-    unsafe { SECTORS = (c_size + 1) * 1024; }
+    // Sektorzahl (f_mkfs) aus dem CSD. Version 2: C_SIZE = Bits 69:48. Version 1 (SDSC): C_SIZE 73:62,
+    // C_SIZE_MULT 49:47, READ_BL_LEN 83:80
+    let (r1, r2, r3) = (rd(RESP1), rd(SDIO + 0x18), rd(SDIO + 0x1C));
+    let sectors = if r1 >> 30 == 0 {
+        let c_size = ((r2 & 0x3FF) << 2) | (r3 >> 30);
+        (c_size + 1) << (((r3 >> 15) & 7) + 2 + ((r2 >> 16) & 0xF)).saturating_sub(9)
+    } else {
+        ((((r2 & 0x3F) << 16) | (r3 >> 16)) + 1) * 1024
+    };
+    unsafe { SECTORS = sectors; }
     if command(7, rca << 16, 1).is_err() { return false; }
     if command(55, rca << 16, 1).is_err() { return false; }
     if command(6, 2, 1).is_err() { return false; }          // 4-Bit-Bus

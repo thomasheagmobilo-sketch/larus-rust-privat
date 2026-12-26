@@ -15,6 +15,8 @@ mod sd;
 mod sdlog;
 #[cfg(feature = "sd")]
 mod storage;
+#[cfg(feature = "sd")]
+mod link;
 #[cfg(feature = "usb")]
 mod usb;
 mod crash;
@@ -42,7 +44,11 @@ static mut MS_STATIC: ms5611::Ms5611 = ms5611::Ms5611::new();
 /// Aus allen Warteschleifen aufgerufen: GNSS-Empfang, Befehle und NMEA laufen weiter, waehrend ein Sensor neu startet
 /// (in der C++-Firmware eigene Aufgaben). Vor `SERVICES` ohne Wirkung.
 pub fn background() {
-    if unsafe { SERVICES } { gnss::poll(); cmd::service(); nmea_out::service(); }
+    if unsafe { SERVICES } {
+        gnss::poll(); cmd::service(); nmea_out::service();
+        #[cfg(feature = "sd")]
+        link::service();
+    }
 }
 static mut SERVICES: bool = false;
 
@@ -114,6 +120,8 @@ fn main() -> ! {
     if !can_out::start() { hw::puts("CAN startet nicht\r\n"); }
     gnss::init(comm::receiver());
     unsafe { SERVICES = true; }
+    #[cfg(feature = "sd")]
+    link::init();
     #[cfg(feature = "usb")]
     usb::init();
     let mut pitot = pitot::Pitot::new();
@@ -164,6 +172,8 @@ fn main() -> ! {
                     comm::cycle(); nmea_out::service(); can_out::poll(); can_out::cycle(CYCLES);
                     #[cfg(feature = "sd")]
                     store.cycle(new_gnss);
+                    #[cfg(feature = "sd")]
+                    link::service();
                     #[cfg(feature = "usb")]
                     usb::poll();
                     if CYCLES % 50 == 0 { comm::stack_scan(); }

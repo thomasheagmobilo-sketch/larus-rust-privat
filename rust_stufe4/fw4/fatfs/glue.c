@@ -103,3 +103,56 @@ int larus_ini_getc(void)
 }
 void larus_ini_close(void) { f_close(&inif); }
 int larus_file_unlink(const char *name) { FRESULT r = f_unlink(name); return (int)r; }
+
+/* ---- WLAN-Verbindung (link.rs): hoechstens eine Datei und ein Verzeichnis; Rueckgabe: FRESULT ---- */
+static FIL linkf;
+static DIR linkd;
+int larus_link_open(const char *name, int create)
+{
+  FRESULT r = (FRESULT)mount_once(); if (r) return r;
+  return f_open(&linkf, name, create ? (FA_CREATE_ALWAYS | FA_WRITE | FA_READ) : FA_READ);
+}
+void larus_link_close(void) { f_close(&linkf); }
+unsigned long larus_link_size(void) { return f_size(&linkf); }
+int larus_link_seek(unsigned long offset) { return f_lseek(&linkf, offset); }
+/* Byte oder negativ */
+int larus_link_read(void *p, unsigned n) { UINT got; FRESULT r = f_read(&linkf, p, n, &got); return r ? -(int)r : (int)got; }
+int larus_link_write(const void *p, unsigned n) { UINT put; FRESULT r = f_write(&linkf, p, n, &put); return r ? -(int)r : (int)put; }
+int larus_link_sync(void) { return f_sync(&linkf); }
+int larus_link_stat(const char *name, unsigned char *is_dir)
+{
+  FILINFO fi; FRESULT r = (FRESULT)mount_once(); if (r) return r;
+  r = f_stat(name, &fi);
+  if (r == FR_OK) *is_dir = (fi.fattrib & AM_DIR) != 0;
+  return r;
+}
+int larus_link_unlink(const char *name) { FRESULT r = (FRESULT)mount_once(); if (r) return r; return f_unlink(name); }
+int larus_link_opendir(const char *name) { FRESULT r = (FRESULT)mount_once(); if (r) return r; return f_opendir(&linkd, name); }
+/* Laenge des Namens, -1 = Ende oder Fehler */
+int larus_link_readdir(unsigned char *name, unsigned cap, unsigned long *size, unsigned short *date, unsigned short *time,
+                       unsigned char *is_dir)
+{
+  static FILINFO fi;
+  unsigned n;
+  if (f_readdir(&linkd, &fi) || !fi.fname[0]) return -1;
+  for (n = 0; n < cap && fi.fname[n]; n++) name[n] = (unsigned char)fi.fname[n];
+  *size = fi.fsize; *date = fi.fdate; *time = fi.ftime; *is_dir = (fi.fattrib & AM_DIR) != 0;
+  return (int)n;
+}
+void larus_link_closedir(void) { f_closedir(&linkd); }
+int larus_getfree(unsigned long long *free_bytes, unsigned long long *total_bytes)
+{
+  DWORD clusters; FATFS *f; FRESULT r = (FRESULT)mount_once(); if (r) return r;
+  r = f_getfree("", &clusters, &f);
+  if (r) return r;
+  unsigned long long per_cluster = (unsigned long long)f->csize * 512u;
+#if _MAX_SS != _MIN_SS
+  per_cluster = (unsigned long long)f->csize * f->ssize;
+#endif
+  *free_bytes = clusters * per_cluster;
+  *total_bytes = (f->n_fatent - 2) * per_cluster;
+  return 0;
+}
+/* nur abgemeldet aufrufen */
+int larus_link_mkfs(void *work, unsigned n) { return f_mkfs("", FM_ANY, 0, work, n); }
+int larus_link_mount(void) { FRESULT r = f_mount(&fs, "", 1); mounted = !r; return r; }
