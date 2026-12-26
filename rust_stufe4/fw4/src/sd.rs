@@ -110,6 +110,7 @@ fn with_retry(mut f: impl FnMut() -> bool) -> bool {
     let t = millis();
     for _ in 0..3 {
         crate::hw::wdt_feed();
+        crate::measure::poll_nested();      // zwischen zwei Bloecken ruht der Bus
         if f() { return true; }
         unsafe { SD_RETRIES += 1; }
         if millis().wrapping_sub(t) > 1000 || !wait_tran() { break; }
@@ -155,9 +156,15 @@ fn write_block(sector: u32, data: &[u8]) -> bool {
 fn wait_tran() -> bool {
     let rca = unsafe { RCA };
     let t = millis();
+    // Pruefstand: jeder 100. Block braucht 300 ms, wie eine Karte beim internen Aufraeumen
+    #[cfg(feature = "slowcard")]
+    let hold = unsafe { static mut N: u32 = 0; N += 1; if N % 100 == 0 { 300 } else { 0 } };
+    #[cfg(not(feature = "slowcard"))]
+    let hold = 0;
     loop {
         if command(13, rca << 16, 1).is_err() { return false; }
-        if (rd(RESP1) >> 9) & 0xF == 4 { return true; }
+        if (rd(RESP1) >> 9) & 0xF == 4 && millis().wrapping_sub(t) >= hold { return true; }
+        crate::measure::poll_nested();      // die Karte schreibt noch: Messung weiterlaufen lassen
         if millis().wrapping_sub(t) > 500 { return false; }
     }
 }

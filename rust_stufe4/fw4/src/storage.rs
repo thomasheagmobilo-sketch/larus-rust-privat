@@ -26,9 +26,9 @@ extern "C" {
     fn larus_unmount();
 }
 
-/// f_sync-Abstand in 100-Hz-Zyklen. C++: U_SD_WRITE_TO_SYNC_FACTOR, "f_sync about every 6s: lost at most that much on power off".
+/// f_sync-Abstand in ms. C++: U_SD_WRITE_TO_SYNC_FACTOR, "f_sync about every 6s: lost at most that much on power off".
 /// Vorher 1000 (10 s); dazu kam, dass vor dem ersten f_sync die ganze Datei verloren war (Absturz nach 6 s: Datei mit 0 Byte).
-const SYNC_CYCLES: u32 = 500;
+const SYNC_MS: u32 = 5000;
 
 /// so viele Fehlschlaege hintereinander (ohne erfolgreiches f_sync dazwischen) beenden das Log, wie im Original
 const LOG_FAILURE_LIMIT: u32 = 5;
@@ -59,14 +59,14 @@ enum State {
     /// aufgegeben (LOG_FAILURE_LIMIT)
     Dead,
 }
-pub struct Storage { state: State, log: Option<LogFile>, failures: u32, old_state: u32, events: u32, sync: u32, full_since: Option<u32>, was_airborne: bool }
+pub struct Storage { state: State, log: Option<LogFile>, failures: u32, synced: u32, full_since: Option<u32>, was_airborne: bool }
 /// Zahl der begonnenen Log-Dateien
 #[no_mangle] pub static mut SDLOG_FILES: u32 = 0;
 
 /// Nach config::init(), vor dem Organizer: Karte starten, alten Absturz melden, ini anwenden
 /// (die ini wirkt nur beim Start, deshalb hier bis zu 3 Anlaeufe; danach versucht es `cycle` weiter)
 pub fn start() -> Storage {
-    let mut s = Storage { state: State::Ready, log: None, failures: 0, old_state: 0, events: 0, sync: 0, full_since: None, was_airborne: false };
+    let mut s = Storage { state: State::Ready, log: None, failures: 0, synced: 0, full_since: None, was_airborne: false };
     if !(0..3).any(|_| sd::init()) {
         puts("SD fehlt: vorerst kein Log, keine ini\r\n");
         s.pause(NO_CARD_MS);
@@ -105,7 +105,7 @@ impl Storage {
     /// Schreibfehler: Datei wenn moeglich schliessen, Karte abmelden, spaeter neu anlaufen
     fn failed(&mut self) {
         if let Some(mut f) = self.log.take() { f.close(); }
-        unsafe { SDLOG_ERRORS += 1; larus_unmount(); FLAGS.logging_active = false; MOUNTED = false; }
+        unsafe { RECORDING = false; SDLOG_ERRORS += 1; larus_unmount(); FLAGS.logging_active = false; MOUNTED = false; }
         sd::invalidate();
         self.failures += 1;
         if self.failures >= LOG_FAILURE_LIMIT { puts("Log: aufgegeben\r\n"); self.state = State::Dead; }
@@ -120,6 +120,7 @@ impl Storage {
     }
     /// Datei ordentlich schliessen (Landung, Pause durch den Nutzer)
     fn finish(&mut self) {
+        unsafe { RECORDING = false; }
         let ok = self.log.take().map_or(true, |mut f| f.close());
         unsafe { FLAGS.logging_active = false; }
         self.state = State::Ready;
@@ -158,31 +159,26 @@ impl Storage {
             number += 1;
         }
         let end = name.iter().position(|&c| c == 0).unwrap_or(name.len() - 1);
-        // der Kopf enthaelt die Konfiguration schon, eine aeltere Merke waere ein zweiter Kopf (uSD_handler.cpp:773 setzt sie genau einmal)
-        unsafe { comm::write_configuration_data_now = false; }
-        let mut f = LogFile::open(&name[..end + 1]);
-        let mut ee = [0u32; 256];
-        let words = crate::config::dump(&mut ee);
-        let state = unsafe { comm::system_state };
-        // SHA256 der Firmware wird hier nicht berechnet (Nullen)
-        if !sdlog::header(&mut f, uid(), &crate::update::digest(), &ee[..words], state) { self.log = Some(f); self.failed(); return; }
-        // Kopf sofort sichern: sonst bleibt die Datei bis zum ersten f_sync leer (Verzeichniseintrag mit Laenge 0)
-        if unsafe { larus_log_sync() } != 0 { self.log = Some(f); self.failed(); return; }
-        self.old_state = state;
+        let f = LogFile::open(&name[..end + 1]);
+        let opened = f.is_open();
         self.log = Some(f);
-        self.sync = 0;
+        if !opened { self.failed(); return; }
+        // ab jetzt sammelt `record`; der erste Satz ist der Kopf (uSD_handler.cpp:773 setzt den Merker vor dem Oeffnen genau einmal)
+        unsafe { HEAD = 0; TAIL = 0; OVERRUN = false; comm::write_configuration_data_now = true; RECORDING = true; }
+        // Kopf beim naechsten Durchlauf sofort sichern: sonst bleibt die Datei bis zum ersten f_sync leer (Verzeichniseintrag mit Laenge 0)
+        self.synced = millis().wrapping_sub(SYNC_MS);
         self.state = State::Logging;
         unsafe { FLAGS.logging_active = true; SDLOG_FILES += 1; }
         puts("Log offen\r\n");
     }
 
-    /// je 100-Hz-Zyklus nach dem Organizer; `new_gnss`: in diesem Zyklus kamen neue GNSS-Daten
-    pub fn cycle(&mut self, new_gnss: bool) {
+    /// aus der Hauptschleife: Zwischenspeicher auf die Karte schreiben, Datei oeffnen und schliessen
+    pub fn cycle(&mut self) {
         unsafe { BUSY = true; }
-        self.step(new_gnss);
+        self.step();
         unsafe { BUSY = false; }
     }
-    fn step(&mut self, new_gnss: bool) {
+    fn step(&mut self) {
         let airborne = crate::cmd::airborne();
         // eine vergessene Pause darf den naechsten Flug nicht kosten
         if airborne && !self.was_airborne && self.state != State::Logging { unsafe { FLAGS.logging_paused_by_user = false; } }
@@ -205,43 +201,9 @@ impl Storage {
         }
         let Some(f) = self.log.as_mut() else { return };
         let t0 = millis();
-        // neue Konfiguration (communicator.cpp `write_configuration`): Kopfsaetze samt EEPROM erneut, vor `v` (setzt die Arena zurueck)
-        let mut head = true;
-        if unsafe { core::mem::take(&mut comm::write_configuration_data_now) } {
-            let mut ee = [0u32; 256];
-            let words = crate::config::dump(&mut ee);
-            let state = unsafe { comm::system_state };
-            self.old_state = state;
-            head = sdlog::header(f, uid(), &crate::update::digest(), &ee[..words], state);
-        }
-        let ok = head && {
-            let mut v: Vec<u32> = Vec::with_capacity(64);
-            let state = unsafe { comm::system_state };
-            if state != self.old_state { self.old_state = state; append_record(sdlog::SENSOR_STATUS, &[state], &mut v); }
-            let obs = unsafe { &*((&raw const comm::observations) as *const [u32; 13]) };
-            append_record(sdlog::BASIC_SENSOR_DATA, obs, &mut v);
-            if state & larus_cmd::EXTERNAL_MAGNETOMETER_AVAILABLE != 0 {
-                append_record(sdlog::MAGNETOMETER_DATA, &unsafe { *(&raw const comm::external_magnetometer) }.map(f32::to_bits), &mut v);
-            }
-            if new_gnss {
-                let c = unsafe { &*((&raw const comm::coordinates) as *const [u32; 18]) };
-                if (c[10] >> 24) & 3 == 3 { append_record(sdlog::D_GNSS_DATA, c, &mut v); }
-                else { append_record(sdlog::GNSS_DATA, &c[..13], &mut v); }
-            }
-            let events = unsafe { comm::LOGGER_EVENTS };
-            // hoechstens so viele wie im Ring stehen; aeltere waeren ueberschrieben
-            if events.wrapping_sub(self.events) > comm::EVENTS as u32 { self.events = events.wrapping_sub(comm::EVENTS as u32); }
-            while self.events != events {
-                append_record(sdlog::FLIGHT_EVENT, &[unsafe { comm::EVENT_RING[self.events as usize % comm::EVENTS] }], &mut v);
-                self.events = self.events.wrapping_add(1);
-            }
-            f.write(&v)
-        };
-        crate::nmea_out::reset();
-        self.sync += 1;
-        let mut ok = ok;
-        if ok && self.sync >= SYNC_CYCLES {
-            self.sync = 0;
+        let mut ok = drain(f);
+        if ok && f.bytes != 0 && millis().wrapping_sub(self.synced) >= SYNC_MS {
+            self.synced = millis();
             crate::panel::card(true);
             ok = unsafe { larus_log_sync() } == 0;
             crate::panel::card(false);
@@ -252,6 +214,83 @@ impl Storage {
             SDLOG_MAX_MS = SDLOG_MAX_MS.max(millis().wrapping_sub(t0));
         }
         if !ok { self.failed(); }
-        else if landed || unsafe { FLAGS.logging_paused_by_user } { self.finish(); }
+        // overrun_detected: Datei schliessen und eine neue beginnen
+        else if landed || unsafe { FLAGS.logging_paused_by_user || OVERRUN } { self.finish(); }
     }
+}
+
+// ---- Zwischenspeicher zwischen Messzyklus und Karte (C++: Doppelpuffer in flexible_log_file_implementation.cpp) ----
+/// Worte; bei rund 2000 Worten je Sekunde reicht er fuer 2 s
+const RING: usize = 4096;
+static mut WORDS: [u32; RING] = [0; RING];
+/// HEAD bewegt nur `record`, TAIL nur `drain`. Beide laufen im Vordergrund, `record` aber auch mitten in einem Schreibzugriff von `drain`.
+static mut HEAD: usize = 0;
+static mut TAIL: usize = 0;
+static mut RECORDING: bool = false;
+static mut OVERRUN: bool = false;
+/// Log-Saetze gingen verloren, weil die Karte zu lange brauchte
+#[no_mangle] pub static mut SDLOG_OVERRUNS: u32 = 0;
+/// groesster Fuellstand in Worten
+#[no_mangle] pub static mut SDLOG_RING_PEAK: u32 = 0;
+struct Recorder { old_state: u32, events: u32 }
+static mut REC: Recorder = Recorder { old_state: 0, events: 0 };
+
+/// ganz oder gar nicht: halbe Saetze machten den Rest der Datei unlesbar
+fn push(v: &[u32]) {
+    unsafe {
+        let used = (HEAD + RING - TAIL) % RING;
+        if OVERRUN || used + v.len() >= RING {
+            if !OVERRUN { OVERRUN = true; SDLOG_OVERRUNS += 1; }
+            return;
+        }
+        for &w in v { WORDS[HEAD] = w; HEAD = (HEAD + 1) % RING; }
+        SDLOG_RING_PEAK = SDLOG_RING_PEAK.max((used + v.len()) as u32);
+    }
+}
+fn drain(f: &mut LogFile) -> bool {
+    loop {
+        // `record` kann waehrend des Schreibens HEAD weiterbewegen, nie in den Bereich TAIL..end hinein
+        let (from, head) = unsafe { (TAIL, core::ptr::read_volatile(&raw const HEAD)) };
+        if from == head { return true; }
+        let end = if head > from { head } else { RING };
+        let ok = f.write(unsafe { core::slice::from_raw_parts((&raw const WORDS as *const u32).add(from), end - from) });
+        unsafe { TAIL = end % RING; }
+        if !ok { return false; }
+    }
+}
+
+/// aus dem Messzyklus nach dem Organizer (communicator.cpp "write log file"); `new_gnss`: in diesem Zyklus kamen neue GNSS-Daten
+pub fn record(new_gnss: bool) {
+    if !unsafe { RECORDING } { return; }
+    let rec = unsafe { &mut REC };
+    let state = unsafe { comm::system_state };
+    // neue Datei oder neue Konfiguration: Kopfsaetze samt EEPROM
+    if unsafe { core::mem::take(&mut comm::write_configuration_data_now) } {
+        let mut ee = [0u32; 256];
+        let words = crate::config::dump(&mut ee);
+        rec.old_state = state;
+        push(&sdlog::header(uid(), &crate::update::digest(), &ee[..words], state));
+        crate::nmea_out::reset();
+    }
+    let mut v: Vec<u32> = Vec::with_capacity(64);
+    if state != rec.old_state { rec.old_state = state; append_record(sdlog::SENSOR_STATUS, &[state], &mut v); }
+    let obs = unsafe { &*((&raw const comm::observations) as *const [u32; 13]) };
+    append_record(sdlog::BASIC_SENSOR_DATA, obs, &mut v);
+    if state & larus_cmd::EXTERNAL_MAGNETOMETER_AVAILABLE != 0 {
+        append_record(sdlog::MAGNETOMETER_DATA, &unsafe { *(&raw const comm::external_magnetometer) }.map(f32::to_bits), &mut v);
+    }
+    if new_gnss {
+        let c = unsafe { &*((&raw const comm::coordinates) as *const [u32; 18]) };
+        if (c[10] >> 24) & 3 == 3 { append_record(sdlog::D_GNSS_DATA, c, &mut v); }
+        else { append_record(sdlog::GNSS_DATA, &c[..13], &mut v); }
+    }
+    let events = unsafe { comm::LOGGER_EVENTS };
+    // hoechstens so viele wie im Ring stehen; aeltere waeren ueberschrieben
+    if events.wrapping_sub(rec.events) > comm::EVENTS as u32 { rec.events = events.wrapping_sub(comm::EVENTS as u32); }
+    while rec.events != events {
+        append_record(sdlog::FLIGHT_EVENT, &[unsafe { comm::EVENT_RING[rec.events as usize % comm::EVENTS] }], &mut v);
+        rec.events = rec.events.wrapping_add(1);
+    }
+    push(&v);
+    crate::nmea_out::reset();
 }

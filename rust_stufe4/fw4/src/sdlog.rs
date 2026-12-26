@@ -42,11 +42,12 @@ impl LogFile {
         if r != 0 { self.ok = false; return false; }
         self.bytes += (v.len() * 4) as u32; true
     }
+    pub fn is_open(&self) -> bool { self.ok }
     pub fn close(&mut self) -> bool { let r = unsafe { larus_log_close() } == 0; self.ok = false; r }
 }
 
 /// Kopfsaetze wie communicator.cpp: FILE_FORMAT_VERSION, LARUS_DESCRIPTION (Firmware 32 B, Hardware-ID 16 B, SHA256 32 B), EEPROM_FILE, SENSOR_STATUS
-pub fn header(f: &mut LogFile, uid: [u32; 4], sha: &[u8; 32], eeprom: &[u32], status: u32) -> bool {
+pub fn header(uid: [u32; 4], sha: &[u8; 32], eeprom: &[u32], status: u32) -> Vec<u32> {
     let mut v: Vec<u32> = Vec::with_capacity(eeprom.len() + 40);
     append_record(FILE_FORMAT_VERSION, &[1], &mut v);
     let mut desc = [0u8; 80];
@@ -57,9 +58,7 @@ pub fn header(f: &mut LogFile, uid: [u32; 4], sha: &[u8; 32], eeprom: &[u32], st
     append_record(LARUS_DESCRIPTION, &dw, &mut v);
     append_record(EEPROM_FILE, eeprom, &mut v);
     append_record(SENSOR_STATUS, &[status], &mut v);
-    let ok = f.write(&v);
-    crate::nmea_out::reset();
-    ok
+    v
 }
 
 // ---------------- Absturzbericht (Text wie write_pending_crash_report in uSD_helpers.cpp) ----------------
@@ -159,7 +158,8 @@ pub fn selftest() {
     let uid = [0x1111_1111, 0x2222_2222, 0x3333_3333, 0x4444_4444];
     let mut sha = [0u8; 32]; for (i, b) in sha.iter_mut().enumerate() { *b = (i * 7 + 1) as u8; }
     let ee: [u32; 8] = core::array::from_fn(|i| w(0, i as u32));
-    let _ = header(&mut f, uid, &sha, &ee, 0x299);
+    f.write(&header(uid, &sha, &ee, 0x299));
+    crate::nmea_out::reset();
     for c in 1..=60u32 {
         let mut v: Vec<u32> = Vec::with_capacity(400);
         let b: [u32; 13] = core::array::from_fn(|k| w(c, k as u32));

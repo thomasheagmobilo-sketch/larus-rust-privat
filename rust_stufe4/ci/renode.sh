@@ -102,7 +102,7 @@ log)
   mcopy -o -i $IMG ::logger/260101_120000.lrsx $OUT/log_rs.lrsx; mcopy -o -i $IMG ::261220_113059.CRASHDUMP $OUT/crash_rs.txt
   cmp $OUT/log_rs.lrsx $B/log_cpp.lrsx; chk ".lrsx == Original-C++" $?
   cmp $OUT/crash_rs.txt $B/crash_cpp.txt; chk "Absturzbericht == Original-Textformat" $? ;;
-gesamt|crash|haenger|stoerung)
+gesamt|crash|haenger|stoerung|langsam)
   cargo build -j 4 --release -q -p host --bin lrsx_check
   IMG=$OUT/sd_$1.img; sdcard $IMG
   printf 'Vario_TC = 3\r\n' > $OUT/t.ini; mcopy -o -i $IMG $OUT/t.ini ::larus_sensor_config.ini
@@ -119,9 +119,9 @@ gesamt|crash|haenger|stoerung)
   [ $1 = gesamt ] && { printf 'VORHER-LOG, darf nicht ueberschrieben werden\n' > $OUT/vorher.lrsx; mcopy -o -i $IMG $OUT/vorher.lrsx ::logger/$VORHER; }
   # Der simulierte Empfaenger sendet erst 3 s nach dem Start; bis dahin laeuft die 250-ms-Frist zu Recht ab. Stand nach 1 s Flug festhalten.
   [ $1 = gesamt ] && { ELF=$OUT/gesamt.elf; export EREIGNISSE="1:echo \"SYM GNSS_TIMEOUTS_VORLAUF\";1:sysbus ReadDoubleWord $(sym GNSS_TIMEOUTS)"; }
-  ELF=$OUT/gesamt.elf; [ $1 = crash ] && ELF=$OUT/crashinject.elf; [ $1 = haenger ] && ELF=$OUT/hanginject.elf
+  ELF=$OUT/gesamt.elf; [ $1 = crash ] && ELF=$OUT/crashinject.elf; [ $1 = haenger ] && ELF=$OUT/hanginject.elf; [ $1 = langsam ] && ELF=$OUT/slowcard.elf
   export NM_FILE=$OUT/$1.nm; arm-none-eabi-nm $ELF > $NM_FILE
-  SYMS="CYCLES RESTARTS STACK_USED_MAX STACK_FREE_MIN SDLOG_BYTES SDLOG_ERRORS SDLOG_MAX_MS CAN_SENT CAN_DROPPED CAN_QUEUE_PEAK CAN_BUS_ERRORS NMEA_BUSY COMPASS_CALCULATIONS CFG_WRITES CFG_WRITE_ERRORS ARENA_PEAK LAST_CRASH_KIND GNSS_ERRORS GNSS_TIMEOUTS SDLOG_FILES SD_RETRIES"
+  SYMS="CYCLES RESTARTS STACK_USED_MAX STACK_FREE_MIN SDLOG_BYTES SDLOG_ERRORS SDLOG_MAX_MS CAN_SENT CAN_DROPPED CAN_QUEUE_PEAK CAN_BUS_ERRORS NMEA_BUSY COMPASS_CALCULATIONS CFG_WRITES CFG_WRITE_ERRORS ARENA_PEAK LAST_CRASH_KIND GNSS_ERRORS GNSS_TIMEOUTS SDLOG_FILES SD_RETRIES CYCLES_NESTED IMU_MISSED SDLOG_OVERRUNS SDLOG_RING_PEAK"
   POST=$(for s in $SYMS; do a=$(sym $s); [ -n "$a" ] && printf 'echo "SYM %s"\nsysbus ReadDoubleWord %s\n' $s $a; done)
   EXTRA="$CANHUB
 $(sdcmds $IMG)
@@ -176,7 +176,7 @@ machine LoadPlatformDescription @$SIM/gnss/gnss_ergaenzung.repl"
   c=$(val CYCLES $W); [ "${c:-0}" -ge $min ]; chk "Zyklen laufen (${c:-0}, mindestens $min)" $?
   grep -q '^GNSS_VERGLEICH OK' $OUT/$1.log; chk "GNSS-Werte im Speicher == eingespeiste Flugdaten" $?
   r=$(val RESTARTS $W); [ "${r:-0}" = 1 ]; chk "kein IMU-Ausfall (${r:-?} Anlauf)" $?
-  for z in CAN_BUS_ERRORS GNSS_ERRORS CFG_WRITE_ERRORS SD_RETRIES; do k=$(val $z $W); [ "${k:-1}" = 0 ]; chk "$z = ${k:-?}" $?; done
+  for z in CAN_BUS_ERRORS GNSS_ERRORS CFG_WRITE_ERRORS SD_RETRIES SDLOG_OVERRUNS IMU_MISSED; do k=$(val $z $W); [ "${k:-1}" = 0 ]; chk "$z = ${k:-?}" $?; done
   # nur vor dem ersten Rahmen (hoechstens 3 s / 250 ms), danach keine einzige; nach einem Absturz zaehlt der Neustart von 0
   k=$(val GNSS_TIMEOUTS $W); v=0; [ $1 = gesamt ] && v=$(val GNSS_TIMEOUTS_VORLAUF $W)
   [ -n "$k" ] && [ "$k" = "$v" ] && [ "$v" -le 12 ]; chk "GNSS_TIMEOUTS nach dem ersten Rahmen: $(( ${k:-99} - ${v:-0} )) (vorher ${v:-?})" $?
@@ -196,6 +196,12 @@ machine LoadPlatformDescription @$SIM/gnss/gnss_ergaenzung.repl"
     rm -f $OUT/logger_$1/$VORHER
   fi
   lrsx_pruefen $1 1
+  if [ $1 = langsam ]; then
+    # Karte haelt jeden 100. Block 300 ms fest: die Messung laeuft waehrenddessen weiter und kein Log-Satz fehlt
+    m=$(val SDLOG_MAX_MS $W); [ "${m:-0}" -ge 300 ]; chk "langsame Karte eingespeist (laengster Zugriff ${m:-?} ms)" $?
+    k=$(val CYCLES_NESTED $W); [ "${k:-0}" -ge 30 ]; chk "Messzyklen waehrend der Kartenzugriffe (${k:-?})" $?
+    k=$(val SDLOG_RING_PEAK $W); [ "${k:-0}" -ge 400 ]; chk "Zwischenspeicher wurde gebraucht (${k:-?} von 4096 Worten)" $?
+  fi
   if [ $1 = crash ]; then mdir -i $IMG :: | grep -q -i CRASHD; chk "CRASHDUMP nach Neustart auf der Karte" $?; fi ;;
 zyklus)
   # C++-Firmware (mit Haken) auf synthetischen Daten aufzeichnen, in fw4 wiedergeben, Ausgaben je Zyklus vergleichen

@@ -21,6 +21,7 @@ mod link;
 mod usb;
 mod crash;
 mod panel;
+mod measure;
 mod update;
 mod flash;
 mod config;
@@ -41,7 +42,6 @@ pub const PITOT_SENSOR_AVAILABLE: u32 = 0x200;
 
 #[no_mangle] pub static mut CYCLES: u32 = 0;
 #[no_mangle] pub static mut RESTARTS: u32 = 0;
-static mut MS_STATIC: ms5611::Ms5611 = ms5611::Ms5611::new();
 
 /// Aus allen Warteschleifen aufgerufen: GNSS-Empfang, Befehle und NMEA laufen weiter, waehrend ein Sensor neu startet
 /// (in der C++-Firmware eigene Aufgaben). Vor `SERVICES` ohne Wirkung.
@@ -49,8 +49,9 @@ pub fn background() {
     if unsafe { SERVICES } {
         gnss::poll(); cmd::service(); nmea_out::service();
         panel::service();
+        // nicht aus einem Messzyklus heraus (Neustart eines Sensors): ein Kartenzugriff hielte ihn an
         #[cfg(feature = "sd")]
-        link::service();
+        if !measure::active() { link::service(); }
     }
 }
 static mut SERVICES: bool = false;
@@ -136,13 +137,14 @@ fn main() -> ! {
     let mut seen = 0u32;
     // Drucksensor (I2C2). Fehlt er, laeuft alles andere trotzdem; ms.poll() versucht es jede Sekunde neu.
     i2c::init(i2c::I2C2);
-    let ms = unsafe { &mut *core::ptr::addr_of_mut!(MS_STATIC) };
+    let mut ms = ms5611::Ms5611::new();
     if ms.initialize() { state_set(MS5611_STATIC_AVAILABLE); hw::puts("MS5611 ok\r\n"); }
     else { ms.fail(); hw::puts("MS5611 fehlt\r\n"); }
     // Staudrucksensor (I2C1)
     hw::delay_ms(200);
     let _ = pitot.restart();
     hw::delay_ms(10);
+    measure::init(measure::Sensors { ms, pitot });
     loop {
         // IMU: nur ihr Ausfall fuehrt hierher zurueck
         hw::wdt_feed();
@@ -151,46 +153,15 @@ fn main() -> ! {
         let mut v = mti::MtiValues { acc: [0.0; 3], gyro: [0.0; 3], mag: [0.0; 3] };
         if !mti::bring_up(&mut seen, &mut v) { hw::puts("MTi neu\r\n"); continue; }
         hw::puts("MTi ok, 100 Hz\r\n");
-        let mut buf = [0u8; mti::BUF];
-        loop {
-            if !mti::wait_drdy(&mut seen, 15) { hw::puts("MTi Ausfall\r\n"); break; }
-            hw::wdt_feed();
-            mti::read_data(&mut buf, &mut v);
-            state_set(MTI_SENSOR_AVAILABLE);
-            // Sensoren: je 100-Hz-Zyklus ein Schritt, wie die 10-ms-Aufgaben der C++-Firmware
-            if ms.poll() { state_set(MS5611_STATIC_AVAILABLE); } else { state_clear(MS5611_STATIC_AVAILABLE); }
-            match pitot.poll() {
-                pitot::PitotResult::Value(p) => { unsafe { comm::observations.pitot_pressure = p; } state_set(PITOT_SENSOR_AVAILABLE); }
-                pitot::PitotResult::Failed { available } => { if !available { unsafe { comm::observations.pitot_pressure = 0.0; } state_clear(PITOT_SENSOR_AVAILABLE); } }
-            }
-            unsafe {
-                comm::observations.acc = v.acc; comm::observations.gyro = v.gyro; comm::observations.mag = v.mag;
-                if ms.pressure_octapascal > 0 { comm::observations.static_pressure = ms.pressure(); comm::observations.static_sensor_temperature = ms.temperature(); }
-                if CYCLES % 10 == 0 { comm::observations.supply_voltage = adc::supply_voltage(); }
-                CYCLES += 1;
-            }
-            gnss::poll();
-            cmd::service();
-            // Organizer/Navigator: nach 1 s stabiler Messung starten (wie communicator_runnable)
-            unsafe {
-                if CYCLES == 100 { comm::init_after(); nmea_out::start(); }
-                if CYCLES > 100 {
-                    #[cfg(feature = "sd")]
-                    let new_gnss = comm::GNSS_new_data_ready != 0;
-                    comm::cycle(); nmea_out::service(); panel::service(); can_out::poll(); can_out::cycle(CYCLES);
-                    #[cfg(feature = "sd")]
-                    store.cycle(new_gnss);
-                    #[cfg(feature = "sd")]
-                    link::service();
-                    #[cfg(feature = "usb")]
-                    usb::poll();
-                    if CYCLES % 50 == 0 { comm::stack_scan(); }
-                }
-                #[cfg(feature = "crashinject")]
-                if CYCLES == 600 && crash::LAST_CRASH_KIND == 0 { core::arch::asm!("udf #0"); }
-                #[cfg(feature = "hanginject")]
-                if CYCLES == 600 && crash::LAST_CRASH_KIND == 0 { hw::puts("HAENGER\r\n"); loop { core::hint::spin_loop(); } }
-            }
+        measure::start(seen);
+        while measure::wait(15) {
+            // Kartenzugriffe: waehrend die Karte arbeitet, laeuft der Messzyklus weiter (measure::poll_nested)
+            #[cfg(feature = "sd")]
+            if unsafe { CYCLES } > 100 { store.cycle(); }
+            #[cfg(feature = "sd")]
+            link::service();
         }
+        seen = measure::stop();
+        hw::puts("MTi Ausfall\r\n");
     }
 }

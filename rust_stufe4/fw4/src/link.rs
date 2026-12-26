@@ -350,11 +350,9 @@ struct FatCard;
 impl Card for FatCard {
     fn mounted(&mut self) -> bool { unsafe { MOUNTED } }
     /// Beim Loggen haelt der Logger die Karte (C++: nach 500 ms Warten; hier kann er in der Zeit nicht freigeben).
-    /// ABWEICHUNG: im Flug nie. In C++ laeuft die 100-Hz-Aufgabe neben den Kartenzugriffen weiter, hier wuerden Formatieren,
-    /// Freiplatz-Zaehlung oder ein Upload sie anhalten und die Lage verfaelschen.
     fn lock(&mut self) -> bool {
         unsafe {
-            if FLAGS.logging_active || LOGGER_BUSY || cmd::airborne() { return false; }
+            if FLAGS.logging_active || LOGGER_BUSY { return false; }
             LINK_LOCK = true;
         }
         true
