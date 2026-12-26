@@ -83,6 +83,8 @@ pub fn init_poll() -> Init {
     if millis().wrapping_sub(unsafe { INIT_START }) > 1000 { Init::Failed } else { Init::Busy }
 }
 fn init_finish(ocr: u32) -> bool {
+    #[cfg(feature = "cardfail")]
+    unsafe { FAULT.1 = false; }
     unsafe { SDHC = ocr & (1 << 30) != 0; }
     if command(2, 0, 3).is_err() { return false; }
     unsafe { CID = [rd(RESP1), rd(SDIO + 0x18), rd(SDIO + 0x1C), rd(SDIO + 0x20)]; }
@@ -155,7 +157,11 @@ fn read_block(sector: u32, out: &mut [u8]) -> bool {
     wr(ICR, ICR_ALL);
     true
 }
+#[cfg(feature = "cardfail")]
+static mut FAULT: (u32, bool) = (0, false);
 fn write_block(sector: u32, data: &[u8]) -> bool {
+    #[cfg(feature = "cardfail")]
+    unsafe { FAULT.0 += 1; if FAULT.0 == 500 { FAULT.1 = true; } if FAULT.1 { return false; } }
     if command(24, addr(sector), 1).is_err() { return false; }
     wr(DTIMER, 0xFFFF_FFFF); wr(DLEN, 512);
     wr(DCTRL, 1 | (9 << 4));                   // DTEN, Richtung Host->Karte

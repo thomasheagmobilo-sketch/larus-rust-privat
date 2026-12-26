@@ -14,21 +14,24 @@ def sym():
 
 # Renodes DMA kennt kein Halbzeit-Merkbit: gnss_feed.py pulst nur die Interrupt-Leitung. Hier wird HTIF1 (DMA1 LISR Bit 10) nachgebildet:
 # gesetzt, sobald die Haelfte der Uebertragung da ist, geloescht durch LIFCR, neu moeglich nach dem naechsten Laden von NDTR.
-LISR, LIFCR, S1NDTR, HTIF1 = 0x00, 0x08, 0x2C, 1 << 10
+LISR, LIFCR, S1CR, S1NDTR, HTIF1 = 0x00, 0x08, 0x28, 0x2C, 1 << 10
 def halbzeit_merker(monitor):
     from System import Func, UInt32, UInt64, Int64
     bus = monitor.Machine.SystemBus
     dma = monitor.Machine["sysbus.dma1"]
     # 'alt': Merker eines frueheren Auftrags, den die Firmware nicht geloescht hat; auf dem Chip bleibt er bis LIFCR stehen
-    st = {'n': 0, 'geloescht': False, 'alt': False}
+    # 'cr': Renode liest TEIE, HTIE, PL und CHSEL nicht zurueck; auf dem Chip bleiben sie stehen (auch bei Lesen-Aendern-Schreiben)
+    st = {'n': 0, 'geloescht': False, 'alt': False, 'cr': 0}
     def halb(): return bool(st['n']) and bus.ReadDoubleWord(0x40026000 + S1NDTR) * 2 <= st['n']
     # EN und HTIE: ohne sie loest der Chip nichts aus. gnss_feed.py pulst die Leitung trotzdem, dann darf hier nichts stehen.
-    def scharf(): return bus.ReadDoubleWord(0x40026000 + 0x28) & 9 == 9
+    def scharf(): return bus.ReadDoubleWord(0x40026000 + S1CR) & 1 == 1 and st['cr'] & 8 == 8
     def lesen(wert, offset):
+        if int(offset) == S1CR: return UInt32(int(wert) | (st['cr'] & 0x0E03000C))
         if int(offset) == LISR and (st['alt'] or (not st['geloescht'] and halb() and scharf())): return UInt32(int(wert) | HTIF1)
         return wert
     def schreiben(wert, offset):
-        if int(offset) == S1NDTR:
+        if int(offset) == S1CR: st['cr'] = int(wert)
+        elif int(offset) == S1NDTR:
             if halb() and not st['geloescht']: st['alt'] = True
             st['n'] = int(wert); st['geloescht'] = False
         elif int(offset) == LIFCR and int(wert) & HTIF1:

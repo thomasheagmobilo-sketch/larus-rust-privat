@@ -84,4 +84,4 @@ Außerdem war der Nachtlauf vom 23. bis 26.12. rot: ein Mutant war kein gültige
 ## Offen
 
 - jede Hardware; die ESP32-Korrekturen aus dem S3-Probelauf wurden danach nicht mehr auf dem Gerät versucht
-- fehlende Teile und Schätzung in Prozent: unverändert, siehe `GEGENPRUEFUNG_2.md` (gesamt etwa 70 %; "SD-Karte im Betrieb einstecken" ist jetzt vorhanden)
+- fehlende Teile: Stand dieser dritten Prüfung etwa 70 %. Danach ergänzt, siehe `GEGENPRUEFUNG_4.md`

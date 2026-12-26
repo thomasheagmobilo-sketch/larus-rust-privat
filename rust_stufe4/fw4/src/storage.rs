@@ -15,6 +15,8 @@ use larus_algo::persistent::append_record;
 
 #[no_mangle] pub static mut SDLOG_BYTES: u32 = 0;
 #[no_mangle] pub static mut SDLOG_ERRORS: u32 = 0;
+/// nach einem Schreibfehler doch noch ordentlich geschlossene Dateien
+#[no_mangle] pub static mut SDLOG_SAVED: u32 = 0;
 /// laengste Dauer eines Log-Schreibzugriffs in ms (Zyklus = 10 ms)
 #[no_mangle] pub static mut SDLOG_MAX_MS: u32 = 0;
 
@@ -115,7 +117,7 @@ impl Storage {
         if let Some(mut f) = self.log.take() {
             // nach einem Fehler ist die Karte abgemeldet und das Schliessen scheiterte sofort: dieselbe Karte noch einmal anmelden,
             // damit Laenge und Verzeichniseintrag stimmen (sonst fehlen bis zu SYNC_MS)
-            if sd::ready() || sd::reconnect_same_card() { f.close(); }
+            if (sd::ready() || sd::reconnect_same_card()) && f.close() { unsafe { SDLOG_SAVED += 1; } }
         }
         unsafe { SDLOG_ERRORS += 1; larus_unmount(); FLAGS.logging_active = false; MOUNTED = false; }
         crate::panel::card(false);

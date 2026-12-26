@@ -22,7 +22,7 @@ Der Mac war waehrend der Arbeit stark ausgelastet (Load 35-150, fremde CFD-/Pyth
 - Magic 0x1c8073ab20853579, 44-Byte-Kopf, STM32-Hardware-CRC32, Staging 0x08060000.
 - build_image ist byte-identisch zum ORIGINAL pack.py auf der echten larus.elf (376.948 B, CRC 0x76913F8A, sw 0.8.2.155).
 - 458 mutierte Abbilder (Kopf-/Koerper-Bitkipper, Abschneiden, falsche Laengen mit neu berechneter CRC): Rust-Pruefung identisch zu den Original-C++-Pruefroutinen (is_sensor_firmware_image, firmware_image_sw_version, staged_image_crc_is_valid).
-- Kopierroutine als Modell (aus dem Disassembly der fertigen Kopier-ELF abgeleitet, NICHT die echte ELF): 372.059 Operationen, App danach identisch; 415 Stromausfallpunkte: 0 Fehler (Staging bleibt heil, Wiederholung stellt App her).
+- Kopierroutine als Modell (aus dem Disassembly der fertigen Kopier-ELF abgeleitet, NICHT die echte ELF): 372.059 Operationen, App danach identisch; 415 Stromausfallpunkte: 0 Fehler (Staging bleibt heil, Wiederholung stellt App her; gilt nur, wenn die Wiederholung auch startet: auf dem Geraet fehlt nach einem Stromausfall die Startfirmware, dann hilft nur ein Programmiergeraet, wie beim Original).
 - Grenzen: Sprungbedingung in update_ref.cpp von Hand nachgebildet (Original springt in Hardware); Kopierroutine nur modelliert; in der Firmware selbst NICHT aufgerufen (kein Bootloader-/Update-Pfad in fw4).
 
 ## 3. Firmware fw4 (Takt, I2C, Sensoren) im Renode - Messdaten bitgleich zu C++

@@ -34,6 +34,8 @@ usb = ["dep:synopsys-usb-otg", "dep:usb-device", "dep:usbd-serial"]
 crashinject = ["sd"]
 hanginject = ["sd"]
 slowcard = ["sd"]
+# Pruefstand: ab dem 500. geschriebenen Block scheitert jedes Schreiben, bis die Karte neu angemeldet ist
+cardfail = ["sd"]
 nmeatest = []
 cantest = []
 logtest = ["sd"]

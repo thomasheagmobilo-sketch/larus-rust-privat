@@ -112,7 +112,7 @@ log)
   mcopy -o -i $IMG ::logger/260101_120000.lrsx $OUT/log_rs.lrsx; mcopy -o -i $IMG ::261220_113059.CRASHDUMP $OUT/crash_rs.txt
   cmp $OUT/log_rs.lrsx $B/log_cpp.lrsx; chk ".lrsx == Original-C++" $?
   cmp $OUT/crash_rs.txt $B/crash_cpp.txt; chk "Absturzbericht == Original-Textformat" $? ;;
-gesamt|crash|haenger|stoerung|langsam)
+gesamt|crash|haenger|stoerung|langsam|karte)
   cargo build -j 4 --release -q -p host --bin lrsx_check
   IMG=$OUT/sd_$1.img; sdcard $IMG
   printf 'Vario_TC = 3\r\n' > $OUT/t.ini; mcopy -o -i $IMG $OUT/t.ini ::larus_sensor_config.ini
@@ -129,9 +129,9 @@ gesamt|crash|haenger|stoerung|langsam)
   [ $1 = gesamt ] && { printf 'VORHER-LOG, darf nicht ueberschrieben werden\n' > $OUT/vorher.lrsx; mcopy -o -i $IMG $OUT/vorher.lrsx ::logger/$VORHER; }
   # Der simulierte Empfaenger sendet erst 3 s nach dem Start; bis dahin laeuft die 250-ms-Frist zu Recht ab. Stand nach 1 s Flug festhalten.
   [ $1 = gesamt -o $1 = langsam ] && { ELF=$OUT/gesamt.elf; [ $1 = langsam ] && ELF=$OUT/slowcard.elf; export EREIGNISSE="1:echo \"SYM GNSS_TIMEOUTS_VORLAUF\";1:sysbus ReadDoubleWord $(sym GNSS_TIMEOUTS)"; }
-  ELF=$OUT/gesamt.elf; [ $1 = crash ] && ELF=$OUT/crashinject.elf; [ $1 = haenger ] && ELF=$OUT/hanginject.elf; [ $1 = langsam ] && ELF=$OUT/slowcard.elf
+  ELF=$OUT/gesamt.elf; [ $1 = crash ] && ELF=$OUT/crashinject.elf; [ $1 = haenger ] && ELF=$OUT/hanginject.elf; [ $1 = langsam ] && ELF=$OUT/slowcard.elf; [ $1 = karte ] && ELF=$OUT/cardfail.elf
   export NM_FILE=$OUT/$1.nm; arm-none-eabi-nm $ELF > $NM_FILE
-  SYMS="CYCLES RESTARTS STACK_USED_MAX STACK_FREE_MIN SDLOG_BYTES SDLOG_ERRORS SDLOG_MAX_MS CAN_SENT CAN_DROPPED CAN_QUEUE_PEAK CAN_BUS_ERRORS NMEA_BUSY COMPASS_CALCULATIONS CFG_WRITES CFG_WRITE_ERRORS ARENA_PEAK LAST_CRASH_KIND GNSS_ERRORS GNSS_TIMEOUTS SDLOG_FILES SD_RETRIES CYCLES_NESTED IMU_MISSED SDLOG_OVERRUNS SDLOG_RING_PEAK"
+  SYMS="CYCLES RESTARTS STACK_USED_MAX STACK_FREE_MIN SDLOG_BYTES SDLOG_ERRORS SDLOG_SAVED SDLOG_MAX_MS CAN_SENT CAN_DROPPED CAN_QUEUE_PEAK CAN_BUS_ERRORS NMEA_BUSY COMPASS_CALCULATIONS CFG_WRITES CFG_WRITE_ERRORS ARENA_PEAK LAST_CRASH_KIND GNSS_ERRORS GNSS_TIMEOUTS SDLOG_FILES SD_RETRIES CYCLES_NESTED IMU_MISSED SDLOG_OVERRUNS SDLOG_RING_PEAK"
   POST=$(for s in $SYMS; do a=$(sym $s); [ -n "$a" ] && printf 'echo "SYM %s"\nsysbus ReadDoubleWord %s\n' $s $a; done; printf 'echo "SYM GPIOD_ODR"\nsysbus ReadDoubleWord 0x40020C14\n')
   EXTRA="$CANHUB
 $(sdcmds $IMG)
@@ -166,7 +166,9 @@ machine LoadPlatformDescription @$SIM/gnss/gnss_ergaenzung.repl"
       [ -n "$(val $z $W)" ] || { chk "Messwert $z vorhanden" 1; echo "$z=0" >> $W; }
     done
     bit() { [ $(( $(val $1 $W) & $2 )) -ne 0 ]; }
-    [ "$starts" = 1 ]; chk "kein Neustart ($starts Start)" $?
+    # Ohne Boot-Alias bleibt die CPU nach einem Reset stehen, $starts bleibt dann 1: deshalb auch Zyklen und Ausgaenge am Ende ansehen
+    c=$(val CYCLES $W); o=$(val GPIOD_ODR $W)
+    [ "$starts" = 1 ] && [ "${c:-0}" -gt 5000 ] && [ $((${o:-0} >> 15 & 1)) = 1 ]; chk "kein Neustart, laeuft bis zum Ende ($starts Start, ${c:-0} Zyklen, PD15 = $((${o:-0} >> 15 & 1)))" $?
     c=$(val ZYKLEN_OHNE_MS $W); [ "${c:-0}" -gt 900 ]; chk "ohne MS5611 laeuft alles weiter (${c:-0} Zyklen bei 14 s)" $?
     ! bit STATUS_OHNE_MS 0x80 && bit STATUS_MIT_MS 0x80; chk "MS5611 wird nach dem Ausfall im Betrieb wieder aufgenommen" $?
     bit STATUS_PITOT_200MS 0x200; chk "Pitot: 200 ms Stoerung gelten noch nicht als Ausfall" $?
@@ -182,6 +184,19 @@ machine LoadPlatformDescription @$SIM/gnss/gnss_ergaenzung.repl"
     n=$(val SDLOG_FILES $W); [ "${n:-0}" -ge 2 ]; chk "nach Kartenausfall neue Log-Datei (${n:-0} Dateien)" $?
     n=$(val SDLOG_BYTES $W); [ "${n:-0}" -gt 20000 ]; chk "neue Datei waechst (${n:-0} Byte)" $?
     rm -rf $OUT/logger_$1; mkdir -p $OUT/logger_$1; mcopy -o -i $IMG '::logger/*' $OUT/logger_$1/
+    lrsx_pruefen $1 2
+    exit $FAIL
+  fi
+  if [ $1 = karte ]; then
+    # jedes Schreiben scheitert, bis die Karte neu angemeldet ist: Datei schliessen, neue beginnen, Messung laeuft weiter
+    [ "$starts" = 1 ]; chk "kein Neustart ($starts Start)" $?
+    n=$(val SD_RETRIES $W); [ "${n:-0}" -ge 1 ]; chk "Schreibfehler eingespeist (${n:-0} Wiederholungen)" $?
+    n=$(val SDLOG_ERRORS $W); [ "${n:-0}" = 1 ]; chk "genau ein Logfehler (${n:-?})" $?
+    n=$(val SDLOG_SAVED $W); [ "${n:-0}" = 1 ]; chk "alte Datei nach dem Fehler geschlossen (${n:-?})" $?
+    n=$(val SDLOG_FILES $W); [ "${n:-0}" = 2 ]; chk "Log geht in einer neuen Datei weiter (${n:-?} Dateien)" $?
+    c=$(val CYCLES $W); [ "${c:-0}" -ge 6100 ]; chk "Messung laeuft durch (${c:-0} Zyklen)" $?
+    n=$(val IMU_MISSED $W); [ "${n:-99}" -le 20 ]; chk "hoechstens 20 IMU-Daten verpasst (${n:-?})" $?
+    rm -rf $OUT/logger_$1; mkdir -p $OUT/logger_$1; mcopy -o -i $IMG '::logger/*' $OUT/logger_$1/; ls -l $OUT/logger_$1
     lrsx_pruefen $1 2
     exit $FAIL
   fi
