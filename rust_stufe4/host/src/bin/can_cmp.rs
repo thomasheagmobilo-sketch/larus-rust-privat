@@ -28,7 +28,7 @@ fn main() {
             slip_angle, pitch_angle, supply_voltage, flight_mode, magnetic_disturbance, ground_track, ground_speed, system_state,
             year: b[0], month: b[1], day: b[2], hour: b[3], minute: b[4], second: b[5], latitude: lat, longitude: lon, msl_altitude, geo_sep_dm, speed_acc,
             sats: b[6], fix_type: b[7], rel_ned, rel_heading };
-        can_output(&x, hor, |id, dlc, d| {
+        can_output(&x, hor, GIT_TAG_DEC, |id, dlc, d| {
             out += &format!("{:03x} {} ", id, dlc);
             for k in 0..8 { out += &format!("{:02x}", d[k]); }
             out += "\n";

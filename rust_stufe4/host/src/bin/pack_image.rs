@@ -1,4 +1,4 @@
-//! Update-Datei bauen wie scripts/pack.py. Aufruf: pack_image KOPIERROUTINE.elf ANWENDUNG.elf VERSION(a.b.c.d) ZIEL.bin
+//! Update-Datei bauen wie scripts/pack.py. Aufruf: pack_image KOPIERROUTINE.elf ANWENDUNG.elf VERSION|- ZIEL.bin ("-": Version aus der Anwendung, a.b.c.d nur fuer Tests)
 use larus_update::*;
 use std::fs;
 
@@ -30,8 +30,12 @@ fn symbol(elf: &[u8], name: &str) -> Option<u32> {
 fn main() {
     let a: Vec<String> = std::env::args().skip(1).collect();
     let (copy, app) = (fs::read(&a[0]).unwrap(), fs::read(&a[1]).unwrap());
+    let version = if a[2] != "-" { parse_version(&a[2]).unwrap() } else {
+        let at = symbol(&app, "LARUS_SW_VERSION").expect("keine fw4-Anwendung") as usize - 0x0800_0000;
+        (u32_(&binary(&app, 0x0800_0000, 0x0805_ffff), at) as u32).swap_bytes()
+    };
     let p = PackParams { addr_storage: STAGING_ADDR, app_addr_start: 0x0800_0000, copy_addr_start: STAGING_ADDR + 0x1000,
-        hw_version: parse_version("1.1.1.0").unwrap(), sw_version: parse_version(&a[2]).unwrap(), copy_func: symbol(&copy, "main").unwrap() };
+        hw_version: parse_version("1.1.1.0").unwrap(), sw_version: version, copy_func: symbol(&copy, "main").unwrap() };
     let mut out = vec![0u8; STAGING_SIZE];
     let n = build_image(&p, &binary(&copy, 0x0806_1000, 0x0806_1fff), &binary(&app, 0x0800_0000, 0x0805_ffff), &mut out).unwrap();
     fs::write(&a[3], &out[..n]).unwrap();

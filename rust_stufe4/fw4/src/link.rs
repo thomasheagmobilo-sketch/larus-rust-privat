@@ -300,6 +300,7 @@ impl System for Firmware {
     fn microphone(&mut self) -> Microphone { Microphone::default() }
     fn prepare_firmware_reboot(&mut self) {
         sdlog::write_reboot_report("firmware update via WLAN");
+        crate::update::allow_retry();
         crate::hw::delay_ms(100); // C++: vor dem Abmelden
     }
 }

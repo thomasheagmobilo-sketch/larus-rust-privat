@@ -107,3 +107,23 @@ pub fn from_card(after_crash: bool) {
     crate::hw::delay_ms(100);
     cortex_m::peripheral::SCB::sys_reset();
 }
+
+/// Version zum Auslesen aus der ELF-Datei (host/src/bin/pack_image.rs): Kopf des Images und Firmware stimmen so immer ueberein
+#[used]
+#[no_mangle]
+pub static LARUS_SW_VERSION: u32 = SW_VERSION;
+
+/// ein neuer Upload ist ein neuer Versuch, auch nach einem gescheiterten (wlan_link_handler.cpp:1046)
+#[cfg(feature = "sd")]
+pub fn allow_retry() { set_marker(0); }
+
+/// `make_firmware_digest`: SHA-256 ueber das Image bis zum Ende der Anfangswerte von .data
+#[cfg(feature = "sd")]
+pub fn digest() -> [u8; 32] {
+    extern "C" { static __sidata: u8; static __sdata: u8; static __edata: u8; }
+    static mut DIGEST: Option<[u8; 32]> = None;
+    unsafe {
+        let end = &raw const __sidata as usize + (&raw const __edata as usize - &raw const __sdata as usize);
+        *DIGEST.get_or_insert_with(|| larus_update::sha256::sha256(core::slice::from_raw_parts(core::hint::black_box(0x0800_0000 as *const u8), end - 0x0800_0000)))
+    }
+}

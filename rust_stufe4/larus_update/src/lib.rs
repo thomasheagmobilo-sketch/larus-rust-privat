@@ -222,5 +222,6 @@ pub fn copy_image<F: CopyFlash>(f: &mut F) -> CopyResult {
 mod tests;
 
 pub mod install;
+pub mod sha256;
 #[cfg(test)]
 mod tests_install;

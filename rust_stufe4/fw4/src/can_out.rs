@@ -3,6 +3,7 @@
 //! Sendeweg: Software-Warteschlange, geleert vom CAN1_TX-Interrupt (die bxCAN hat nur 3 Postkaesten, ein 10-Hz-Schub 17-21 Rahmen).
 //! Fehlerweg: CAN1_SCE schaltet alles ab, nach 10 s Neuanlauf (candriver.cpp).
 #![allow(static_mut_refs)]
+use crate::update::SW_VERSION;
 use crate::hw::{gpio_af, millis, modify, rd, wr, GPIOD, RCC_APB1ENR};
 use core::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use larus_cmd::{CanFrame, Fifo};
@@ -85,7 +86,7 @@ pub fn selftest() {
         for k in 0..dlc as usize { hx(d[k] >> 4); hx(d[k] & 15); }
         puts("\r\n");
     };
-    super::can_frames::can_output(&x, true, |id, dlc, d| {
+    super::can_frames::can_output(&x, true, super::can_frames::GIT_TAG_DEC, |id, dlc, d| {
         if send(CAN1, id, dlc, d) { sent += 1; line("TX ", id, dlc, d); }
         let mut n = 0u32;
         while n < 100_000 { if let Some((i, l, dd)) = recv(CAN2) { recvd += 1; line("RX ", i, l, &dd); break; } n += 1; }
@@ -100,7 +101,8 @@ fn f32_at(b: &[u8; 72], o: usize) -> f32 { f32::from_le_bytes([b[o], b[o + 1], b
 #[no_mangle] pub static mut CAN_SENT: u32 = 0;
 #[no_mangle] pub static mut CAN_DROPPED: u32 = 0;
 pub fn cycle(n: u32) {
-    if n % 10 != 7 { return; }
+    // wie im Original erst 5 s nach dem Start (CAN_output_task.cpp:45): vorher sind die Werte nicht eingeschwungen
+    if n % 10 != 7 || n < 500 { return; }
     let sv = unsafe { &*(&raw const crate::comm::state_vector) };
     let b = unsafe { &(*(&raw const crate::comm::coordinates)).0 };
     let obs = unsafe { &*(&raw const crate::comm::observations) };
@@ -116,7 +118,7 @@ pub fn cycle(n: u32) {
         latitude: lat, longitude: lon, msl_altitude: f32_at(b, 16), geo_sep_dm: i16::from_le_bytes([b[48], b[49]]), speed_acc: f32_at(b, 32),
         sats: b[42], fix_type: b[43], rel_ned: [f32_at(b, 52), f32_at(b, 56), f32_at(b, 60)], rel_heading: f32_at(b, 64),
     };
-    super::can_frames::can_output(&x, x.system_state & crate::comm::HORIZON_NOT_AVAILABLE == 0, |id, dlc, d| enqueue(id, dlc, d));
+    super::can_frames::can_output(&x, x.system_state & crate::comm::HORIZON_NOT_AVAILABLE == 0, SW_VERSION, |id, dlc, d| enqueue(id, dlc, d));
     unsafe {
         SECOND += 1;
         if SECOND == 10 { SECOND = 0; heartbeat(); }
@@ -130,7 +132,7 @@ fn heartbeat() {
     let mut d = [2, 0, 0, 0, uid[0], uid[1], uid[2], uid[3]];
     enqueue(0x520, 8, &d);
     d[0] = 3;
-    let tag = super::can_frames::GIT_TAG_DEC.to_be_bytes();   // __REV
+    let tag = SW_VERSION.to_be_bytes();   // __REV
     enqueue(0x521, 8, &[1, 0, 0, 0, tag[0], tag[1], tag[2], tag[3]]);
     enqueue(0x540, 8, &d);
 }

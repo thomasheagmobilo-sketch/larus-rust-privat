@@ -75,6 +75,7 @@ pub fn start() -> Storage {
     let after_crash = crate::crash::unplanned_pending(); // vor card_ready: das schreibt und loescht den Bericht
     card_ready();
     crate::update::from_card(after_crash);
+    let _ = crate::update::digest();   // einmal rechnen, solange die 100-Hz-Schleife noch nicht laeuft
     // Freiplatz jetzt zaehlen: ohne gueltiges FSINFO liest f_getfree die ganze FAT (Sekunden). Danach merkt FatFs sich den Wert,
     // und die Pruefung vor jeder neuen Log-Datei haelt die 100-Hz-Schleife nicht an.
     let _ = crate::link::has_room_for_logging();
@@ -164,7 +165,7 @@ impl Storage {
         let words = crate::config::dump(&mut ee);
         let state = unsafe { comm::system_state };
         // SHA256 der Firmware wird hier nicht berechnet (Nullen)
-        if !sdlog::header(&mut f, uid(), &[0; 32], &ee[..words], state) { self.log = Some(f); self.failed(); return; }
+        if !sdlog::header(&mut f, uid(), &crate::update::digest(), &ee[..words], state) { self.log = Some(f); self.failed(); return; }
         // Kopf sofort sichern: sonst bleibt die Datei bis zum ersten f_sync leer (Verzeichniseintrag mit Laenge 0)
         if unsafe { larus_log_sync() } != 0 { self.log = Some(f); self.failed(); return; }
         self.old_state = state;
@@ -211,7 +212,7 @@ impl Storage {
             let words = crate::config::dump(&mut ee);
             let state = unsafe { comm::system_state };
             self.old_state = state;
-            head = sdlog::header(f, uid(), &[0; 32], &ee[..words], state);
+            head = sdlog::header(f, uid(), &crate::update::digest(), &ee[..words], state);
         }
         let ok = head && {
             let mut v: Vec<u32> = Vec::with_capacity(64);
@@ -219,6 +220,9 @@ impl Storage {
             if state != self.old_state { self.old_state = state; append_record(sdlog::SENSOR_STATUS, &[state], &mut v); }
             let obs = unsafe { &*((&raw const comm::observations) as *const [u32; 13]) };
             append_record(sdlog::BASIC_SENSOR_DATA, obs, &mut v);
+            if state & larus_cmd::EXTERNAL_MAGNETOMETER_AVAILABLE != 0 {
+                append_record(sdlog::MAGNETOMETER_DATA, &unsafe { *(&raw const comm::external_magnetometer) }.map(f32::to_bits), &mut v);
+            }
             if new_gnss {
                 let c = unsafe { &*((&raw const comm::coordinates) as *const [u32; 18]) };
                 if (c[10] >> 24) & 3 == 3 { append_record(sdlog::D_GNSS_DATA, c, &mut v); }
@@ -238,7 +242,9 @@ impl Storage {
         let mut ok = ok;
         if ok && self.sync >= SYNC_CYCLES {
             self.sync = 0;
+            crate::panel::card(true);
             ok = unsafe { larus_log_sync() } == 0;
+            crate::panel::card(false);
             if ok { self.failures = 0; }
         }
         unsafe {

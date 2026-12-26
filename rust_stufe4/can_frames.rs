@@ -12,6 +12,7 @@ pub struct CanIn {
     pub latitude: f64, pub longitude: f64, pub msl_altitude: f32, pub geo_sep_dm: i16, pub speed_acc: f32,
     pub sats: u8, pub fix_type: u8, pub rel_ned: [f32; 3], pub rel_heading: f32,
 }
+/// Testwert fuer die Vergleiche mit dem Original
 pub const GIT_TAG_DEC: u32 = 0x1234_5678;
 const PI_F: f32 = 3.14159265358979323846;
 const SAT_HEADING: u8 = 2;
@@ -26,7 +27,7 @@ fn wind_frame(d: &mut [u8; 8], w: &[f32; 3]) {
 }
 
 /// Liefert die Rahmen in der Reihenfolge des Originals; emit(id, dlc, daten) (daten hinter dlc sind 0).
-pub fn can_output<F: FnMut(u16, u8, &[u8; 8])>(x: &CanIn, horizon: bool, mut emit: F) {
+pub fn can_output<F: FnMut(u16, u8, &[u8; 8])>(x: &CanIn, horizon: bool, version: u32, mut emit: F) {
     let mut d = [0u8; 8];
     let mut send = |id: u16, dlc: u8, d: &[u8; 8]| {
         let mut o = [0u8; 8];
@@ -65,7 +66,7 @@ pub fn can_output<F: FnMut(u16, u8, &[u8; 8])>(x: &CanIn, horizon: bool, mut emi
         put_f(&mut d, 0, x.rel_ned[0]); put_f(&mut d, 1, x.rel_ned[1]); send(0x148, 8, &d);
     }
     d[0..4].copy_from_slice(&x.system_state.to_le_bytes());
-    d[4..8].copy_from_slice(&GIT_TAG_DEC.to_le_bytes());
+    d[4..8].copy_from_slice(&version.to_le_bytes());
     send(0x12a, 8, &d);
 }
 

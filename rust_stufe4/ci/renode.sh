@@ -72,7 +72,7 @@ update)
   # daneben eine beschaedigte Datei mit hoeherer Version: die darf nur beiseite gelegt werden (eigener Lauf)
   cargo build -j 4 --release -q -p host --bin pack_image
   C=${COPY_ELF:-$R4/../ref/sw_stm32/scripts/copy_stm32f407_1m-806.elf}
-  target/release/pack_image $C $OUT/updatetest.elf 200.0.0.0 $OUT/upd_neu.bin; chk "Image gebaut" $?
+  target/release/pack_image $C $OUT/updatetest.elf - $OUT/upd_neu.bin; chk "Image gebaut" $?
   target/release/pack_image $C $OUT/updatetest.elf 201.0.0.0 $OUT/upd_kaputt.bin; printf X | dd of=$OUT/upd_kaputt.bin bs=1 seek=70000 conv=notrunc 2>/dev/null
   ELF=$OUT/gesamt.elf
   IMG=$OUT/sdupd.img; sdcard $IMG; mcopy -o -i $IMG $OUT/upd_neu.bin ::upd_neu.bin

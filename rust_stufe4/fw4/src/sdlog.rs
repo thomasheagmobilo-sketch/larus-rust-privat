@@ -20,6 +20,7 @@ pub const EEPROM_FILE: u32 = 11;
 pub const SENSOR_STATUS: u32 = 14;
 pub const FLIGHT_EVENT: u32 = 15;
 pub const BASIC_SENSOR_DATA: u32 = 20;
+pub const MAGNETOMETER_DATA: u32 = 21;
 pub const GNSS_DATA: u32 = 30;
 pub const D_GNSS_DATA: u32 = 31;
 pub const FLASH_DUMP_SECTION: u32 = 43;
@@ -35,7 +36,9 @@ impl LogFile {
     pub fn open(name: &[u8]) -> LogFile { LogFile { ok: unsafe { larus_log_open(name.as_ptr()) } == 0, bytes: 0 } }
     pub fn write(&mut self, v: &[u32]) -> bool {
         if !self.ok { return false; }
+        crate::panel::card(true);
         let r = unsafe { larus_log_write(v.as_ptr() as *const u8, (v.len() * 4) as u32) };
+        crate::panel::card(false);
         if r != 0 { self.ok = false; return false; }
         self.bytes += (v.len() * 4) as u32; true
     }
@@ -106,7 +109,7 @@ pub fn crash_text(d: &CrashDump, time_known: bool, hw_id: u32, out: &mut [u8; 76
     let mut x = Txt { b: [0; 768], n: 0 };
     x.s("Firmware: "); x.s(FW_STRING); x.nl();
     x.s("Time:     "); x.s(if time_known { "GNSS" } else { "unknown" }); x.nl();
-    if d.kind == 5 { x.s("Reboot:   "); x.s(larus_cmd::RESET_REASON); x.nl(); }
+    if d.kind == 5 { x.s("Reboot:   "); x.s(if d.info == 0 { d.source() } else { larus_cmd::RESET_REASON }); x.nl(); }
     x.s("Hardware: "); x.x(hw_id); x.nl();
     x.s(d.source()); x.s(" Line: "); x.dec(d.info); x.nl();
     x.s("Task:     "); x.s("main"); x.nl();

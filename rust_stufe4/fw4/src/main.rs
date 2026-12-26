@@ -20,7 +20,7 @@ mod link;
 #[cfg(feature = "usb")]
 mod usb;
 mod crash;
-#[cfg(not(feature = "replay"))]
+mod panel;
 mod update;
 mod flash;
 mod config;
@@ -48,6 +48,7 @@ static mut MS_STATIC: ms5611::Ms5611 = ms5611::Ms5611::new();
 pub fn background() {
     if unsafe { SERVICES } {
         gnss::poll(); cmd::service(); nmea_out::service();
+        panel::service();
         #[cfg(feature = "sd")]
         link::service();
     }
@@ -121,6 +122,7 @@ fn main() -> ! {
             if unsafe { CYCLES } % 50 == 0 { comm::stack_scan(); }
         }
     }
+    panel::init();
     adc::init();
     nmea_out::init();
     if !can_out::start() { hw::puts("CAN startet nicht\r\n"); }
@@ -175,7 +177,7 @@ fn main() -> ! {
                 if CYCLES > 100 {
                     #[cfg(feature = "sd")]
                     let new_gnss = comm::GNSS_new_data_ready != 0;
-                    comm::cycle(); nmea_out::service(); can_out::poll(); can_out::cycle(CYCLES);
+                    comm::cycle(); nmea_out::service(); panel::service(); can_out::poll(); can_out::cycle(CYCLES);
                     #[cfg(feature = "sd")]
                     store.cycle(new_gnss);
                     #[cfg(feature = "sd")]
