@@ -144,3 +144,42 @@ fn flash_error_at_start_is_reported() {
     let mut fs = EepromFs::<N>::new(0, 0);
     assert_eq!(recover_and_initialize_flash(&mut fs, &mut b, &mut RefuseLegacy), Err(RecoverError::Flash));
 }
+
+/// Alt-Import: juengster Eintrag gilt, Vorgabe fuer Fehlendes, nichts hinter dem ersten geloeschten Wort; alte Seite danach leer
+#[test]
+fn legacy_values_are_imported() {
+    let table = [(1, 0.0), (5, 1.0), (30, 2.0), (34, 9.0), (40, 1.0), (41, 1.0), (6, 7.5)];
+    for (from, active) in [(PAGE_0, PAGE_1), (PAGE_1, PAGE_0), (0xE000, PAGE_0)] {
+        let mut m = Mem::new();
+        m.m[from] = 0xffff_0000;
+        for (i, w) in [30 << 16 | 1000, 1 << 16 | 0xC000, 5 << 16 | 0x4000, 34 << 16 | 5, 40 << 16 | 3, 41 << 16 | 1500, 30 << 16 | 32768,
+                       ERASED_WORD, 30 << 16 | 1].into_iter().enumerate() { m.m[from + 1 + i] = w; }
+        let mut fs = EepromFs::<N>::new(0, 0);
+        recover_and_initialize_flash(&mut fs, &mut m, &mut ImportLegacy(&table)).unwrap();
+        let value = |fs: &EepromFs<N>, id| { let mut w = [0u32]; fs.retrieve_words(&m, id, 1, &mut w).then(|| f32::from_bits(w[0])) };
+        let check = |fs: &EepromFs<N>| {
+            assert_eq!(value(fs, 30), Some(32768.0 / 655.36), "ab {from:x}");
+            assert_eq!(value(fs, 1), Some(-core::f32::consts::FRAC_PI_2));
+            assert_eq!((value(fs, 5), value(fs, 40), value(fs, 41), value(fs, 6)), (Some(1.5), Some(3.0), Some(1500.0 * 0.001), Some(7.5)));
+            assert_eq!(value(fs, 34), None);
+        };
+        check(&fs);
+        assert!(m.m[from..from + 12].iter().all(|&w| w == ERASED_WORD) && m.m[active] != ERASED_WORD);
+        let mut m2 = Mem::new(); m2.m = m.m.clone();
+        check(&start(&mut m2));
+    }
+}
+/// Pruefsummen der Umrechnung aller 65536 Werte je Kennung, erzeugt mit dem Original (ref/legacy_ref.cpp)
+#[test]
+fn legacy_conversion_matches_original() {
+    let mut out = std::string::String::new();
+    for id in 0..64u32 {
+        let mut h = 0xcbf2_9ce4_8422_2325u64;
+        for raw in 0..=0xffffu32 {
+            let v = convert(id, raw as u16).map_or(0xdead_beef, f32::to_bits);
+            for b in v.to_le_bytes() { h = (h ^ b as u64).wrapping_mul(0x100_0000_01b3); }
+        }
+        out += &std::format!("{id} {h:016x}\n");
+    }
+    assert_eq!(out, include_str!("legacy_ref.txt").replace('\r', ""));
+}

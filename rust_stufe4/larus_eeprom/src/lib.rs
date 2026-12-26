@@ -17,6 +17,9 @@ extern crate std;
 #[cfg(test)]
 mod tests;
 
+mod legacy;
+pub use legacy::{convert, ImportLegacy};
+
 include!("crc16_table.rs");
 
 /// Woerter je Seite (0x20000 Byte)
@@ -382,13 +385,13 @@ pub trait LegacyImport<F: Flash, const N: usize> {
     fn import(&mut self, fs: &mut EepromFs<N>, f: &mut F, from_word: usize, words: usize);
 }
 /// Nur fuer den Vergleich mit dem C++-Pruefstand: zaehlt den Aufruf und uebernimmt nichts (wie der dortige Stub). Die alten Daten
-/// sind danach geloescht, deshalb nicht in der Firmware verwenden: dort gilt `RefuseLegacy`.
+/// sind danach geloescht, deshalb nicht in der Firmware verwenden: dort gilt `ImportLegacy`.
 pub struct NoLegacy(pub u32);
 impl<F: Flash, const N: usize> LegacyImport<F, N> for NoLegacy {
     fn import(&mut self, _fs: &mut EepromFs<N>, _f: &mut F, _from: usize, _words: usize) { self.0 += 1; }
 }
 
-/// Firmware: der Alt-Import ist nicht umgesetzt, also alte Daten unangetastet lassen (`RecoverError::LegacyData`).
+/// Aufrufer ohne Parametertabelle: alte Daten unangetastet lassen (`RecoverError::LegacyData`).
 pub struct RefuseLegacy;
 impl<F: Flash, const N: usize> LegacyImport<F, N> for RefuseLegacy {
     fn can_import(&self) -> bool { false }

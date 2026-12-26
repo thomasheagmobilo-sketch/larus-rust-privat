@@ -3,7 +3,7 @@
 #![allow(static_mut_refs)]
 use crate::flash::InternalFlash;
 use larus_algo::nav_organizer::Conf;
-use larus_eeprom::{recover_and_initialize_flash, EepromFs, RecoverError, RefuseLegacy, LOWEST_UNUSED_EEPROM_ID as N};
+use larus_eeprom::{recover_and_initialize_flash, EepromFs, ImportLegacy, LOWEST_UNUSED_EEPROM_ID as N};
 
 mod ini { include!("../../ini_parse.rs"); }
 pub use ini::PARAMS;
@@ -21,14 +21,10 @@ pub fn init() -> bool {
     let mut f = InternalFlash;
     unsafe {
         READY = false;
-        match recover_and_initialize_flash(&mut FS, &mut f, &mut RefuseLegacy) {
-            Ok(()) => READY = true,
-            Err(e) => {
-                // Alt-Import fehlt: die alten Daten bleiben fuer die C++-Firmware stehen, hier gelten die Vorgaben und nichts wird gespeichert
-                if e == RecoverError::LegacyData { crate::hw::puts("CONFIG: EEPROM im alten Format, nicht veraendert\r\n"); }
-                return false;
-            }
-        }
+        // Werte im Format der allerersten Firmware werden uebernommen
+        let table = PARAMS.each_ref().map(|p| (p.id, p.default));
+        if recover_and_initialize_flash(&mut FS, &mut f, &mut ImportLegacy(&table)).is_err() { return false; }
+        READY = true;
     }
     ensure_integrity()
 }
