@@ -281,6 +281,48 @@ fn random_sequence(r: &mut Run, seed: u64) {
     }
 }
 
+/// gezielte Uploads: verschiedene Groessen, Reihenfolge, Wiederholungen, beschaedigte Pakete, Zwischenfaelle
+fn upload_sequence(r: &mut Run, seed: u64) {
+    let rng = &mut Rng(seed.wrapping_mul(0xD134_2543_DE82_EF95) | 1);
+    r.start(&format!("upload{seed}"));
+    let sizes = [1, 3, 4, 4095, 4096, 4097, 8192, 12_289, 20_000 + rng.next(9000) as usize];
+    let image = pattern(sizes[rng.next(9) as usize], 1 + rng.next(200) as usize);
+    let name = rng.pick(&["larus_x.bin", "IMG_2.BIN", "a b c d.bin"]);
+    // Rest einer aelteren, laengeren Datei darf nicht stehen bleiben
+    if rng.next(3) == 0 { r.file("larus_x.bin", 40_000, 3); }
+    r.req(100, ft::UPLOAD_BEGIN, 1, &upload_begin_payload(image.len() as u32, name));
+    let n = image.len().div_ceil(CHUNK_SIZE);
+    let mut order: Vec<usize> = (0..n).collect();
+    if rng.next(3) == 0 { for i in (1..n).rev() { order.swap(i, rng.next(i as u32 + 1) as usize); } }
+    let incident = rng.next(10);
+    let at = rng.next(n as u32) as usize;
+    for (k, &i) in order.iter().enumerate() {
+        let data = &image[i * CHUNK_SIZE..image.len().min((i + 1) * CHUNK_SIZE)];
+        let (h, p) = request(ft::UPLOAD_CHUNK, i as u32, data);
+        if rng.next(4) == 0 {
+            let mut bad = p.clone();
+            let b = rng.next(bad.len() as u32) as usize;
+            bad[b] ^= 1 << rng.next(8);
+            r.raw(5, &h, &bad);
+        }
+        if k == at {
+            match incident {
+                0 => continue, // Paket fehlt
+                1 => r.set("cap", 5000),
+                2 => r.set("airborne", 1),
+                3 => r.req(31_000, ft::STATUS_REQUEST, 50, &[]),
+                _ => {}
+            }
+        }
+        r.raw(5 + rng.next(300), &h, &p);
+        if rng.next(4) == 0 { r.raw(5, &h, &p); }
+    }
+    if incident == 4 { r.set("syncfail", 1); }
+    let crc = crc32_padded(&image) ^ (incident == 5) as u32;
+    r.req(100, ft::UPLOAD_END, 60, &word(crc));
+    r.req(100, ft::ROOT_LIST_REQUEST, 61, &word(0));
+}
+
 /// von Hand: die Ecken, die Zufall selten trifft
 fn hand_made(r: &mut Run) {
     r.start("upload_download");
@@ -335,10 +377,11 @@ fn differential_emit() {
     let mut r = Run::new();
     hand_made(&mut r);
     for seed in 1..=600 { random_sequence(&mut r, seed); }
+    for seed in 1..=300 { upload_sequence(&mut r, seed); }
     r.end();
     if let Ok(dir) = std::env::var("LARUS_LINK_DIFF") {
         std::fs::write(format!("{dir}/script.txt"), &r.script).unwrap();
         std::fs::write(format!("{dir}/rust.txt"), &r.out).unwrap();
-        println!("Folgen 605, Anfragen {}, Antworten NACK/DATA/ACK in rust.txt", r.frames);
+        println!("Folgen 905, Anfragen {}, Antworten NACK/DATA/ACK in rust.txt", r.frames);
     }
 }
