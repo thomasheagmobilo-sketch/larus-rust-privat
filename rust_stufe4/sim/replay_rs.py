@@ -7,6 +7,7 @@ import System
 import clr
 from Antmicro.Renode.Peripherals.CPU import RegisterValue
 
+MS5611_STATIC_AVAILABLE = 0x80
 SZ = {'obs': 0x34, 'coord': 0x48, 'xmag': 12, 'sv': 0x88}
 def installieren(monitor):
     mode = os.environ.get('REPLAY_MODE'); path = os.environ.get('REPLAY_FILE')
@@ -55,6 +56,11 @@ def installieren(monitor):
     def f_upd(pc, size):
         if mode == 'play' and st['sys'] < len(recs['S']):
             cpu.SetRegister(2, RegisterValue.Create(struct.unpack('<I', bytes(recs['S'][st['sys']]))[0], 32))
+            # update_at_10hz liest die globale Variable, nicht das Argument. Ohne Sensoren setzt hier niemand das Bit des Drucksensors,
+            # und die Luftdichte wuerde nie gemessen: aus der Aufzeichnung uebernehmen
+            rec = struct.unpack('<I', bytes(recs['S'][st['sys']]))[0]
+            own = struct.unpack('<I', bytes(rd('system_state', 4)))[0]
+            wr('system_state', struct.pack('<I', (own & ~MS5611_STATIC_AVAILABLE & 0xFFFFFFFF) | (rec & MS5611_STATIC_AVAILABLE)))
         st['sys'] += 1
         v = int(cpu.GetRegister(2).RawValue)
         out.write(b'S' + struct.pack('<I', v & 0xFFFFFFFF)); out.flush()

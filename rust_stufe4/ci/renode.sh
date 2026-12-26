@@ -27,7 +27,11 @@ ${RUN:-emulation RunFor \"$(hms $2)\"}
 ${POST:-}
 quit
 EOR
-  timeout ${LIMIT:-900} $RENODE --disable-xwt --console $OUT/$n.resc < /dev/null 2>&1 | sed 's/\x1b\[[0-9;]*m//g' | tr -d '\r' | grep -v -E '^\s*$|WARNING' > $OUT/$n.log
+  # stdin offen halten: an /dev/null (EOF) stuerzt Renodes Konsole in langen Laeufen ab (SemaphoreFullException), wie in lauf.sh
+  rm -f $OUT/$n.in; mkfifo $OUT/$n.in
+  timeout ${LIMIT:-900} $RENODE --disable-xwt --console $OUT/$n.resc 0<> $OUT/$n.in 2>&1 | sed 's/\x1b\[[0-9;]*m//g' | tr -d '\r' | grep -v -E '^\s*$|WARNING' > $OUT/$n.log
+  rm -f $OUT/$n.in
+  if grep -q 'Unhandled exception' $OUT/$n.log; then chk "Renode ohne Absturz ($n)" 1; fi
   if [ -f $OUT/$n.usart6 ]; then tr -d '\r' < $OUT/$n.usart6 > $OUT/$n.txt; else : > $OUT/$n.txt; fi
 }
 sdcard() { bash $SIM/sd/make_image.sh $1 >/dev/null; }   # frisches FAT-Image mit logger/

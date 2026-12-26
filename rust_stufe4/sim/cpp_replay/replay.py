@@ -7,6 +7,9 @@ import System
 import clr
 from Antmicro.Renode.Peripherals.CPU import RegisterValue
 
+# Die Druckaufgabe (hoehere Prioritaet) kann observations mitten im Zyklus aendern. Damit die Aufzeichnung enthaelt, was wirklich
+# gerechnet wurde: Druckwerte erst beim Aufruf von on_new_pressure_data festhalten und vor der Dichtemessung (10 Hz) denselben Wert einsetzen.
+P0, P1 = 36, 48   # pitot_pressure, static_pressure, static_sensor_temperature in measurement_data_t
 SZ = {'obs': 0x34, 'coord': 0x48, 'xmag': 12, 'sv': 0x88}
 def installieren(monitor):
     mode = os.environ.get('REPLAY_MODE'); path = os.environ.get('REPLAY_FILE')
@@ -18,7 +21,7 @@ def installieren(monitor):
         arr = System.Array[System.Byte](list(bytearray(data)))
         bus.WriteBytes(arr, S[name])
     upd = [k for k in S if 'update_at_100_Hz' in k][0]
-    st = {'cyc': 0, 'init': 0, 'sys': 0, 'n_over': 0}
+    st = {'cyc': 0, 'init': 0, 'sys': 0, 'n_over': 0, 'rec': None, 'p': None, 'spaet': 0, 'zurueck': 0}
     recs = {'I': [], 'C': [], 'S': [], 'V': []}
     if mode == 'play':
         data = open(path, 'rb').read(); i = 0
@@ -48,7 +51,22 @@ def installieren(monitor):
             else: st['n_over'] += 1
         st['cyc'] += 1
         rec = bytes(rd('observations', SZ['obs'])) + bytes(rd('coordinates', SZ['coord'])) + bytes(rd('external_magnetometer', SZ['xmag'])) + bytes(rd('GNSS_new_data_ready', 1))
-        out.write(b'C' + rec); out.write(b'V' + sv); out.flush()
+        if mode == 'play':
+            st['p'] = rec[P0:P1]
+            out.write(b'C' + rec); out.write(b'V' + sv); out.flush()
+        else: st['rec'] = (rec, sv)   # geschrieben in f_druck
+    def f_druck(pc, size):
+        if st['rec'] is None: return
+        rec, sv = st['rec']; st['rec'] = None
+        p = bytes(rd('observations', SZ['obs']))[P0:P1]
+        if p != rec[P0:P1]: st['spaet'] += 1
+        st['p'] = p
+        out.write(b'C' + rec[:P0] + p + rec[P1:]); out.write(b'V' + sv); out.flush()
+    def f_dichte(pc, size):
+        if st['p'] is None: return
+        o = bytes(rd('observations', SZ['obs']))
+        if o[P0:P1] != st['p']:
+            st['zurueck'] += 1; wr('observations', o[:P0] + st['p'] + o[P1:])
     def f_upd(pc, size):
         if mode == 'play' and st['sys'] < len(recs['S']):
             cpu.SetRegister(2, RegisterValue.Create(struct.unpack('<I', bytes(recs['S'][st['sys']]))[0], 32))
@@ -58,8 +76,11 @@ def installieren(monitor):
     cpu.AddHook(S['larus_replay_init'] & ~1, f_init)
     cpu.AddHook(S['larus_replay_cycle'] & ~1, f_cyc)
     cpu.AddHook(S[upd] & ~1, f_upd)
+    # get_speed_accuracy_bad_status laeuft in update_at_10Hz unmittelbar vor dem Lesen von m.static_pressure
+    for teil, f in (('on_new_pressure_data', f_druck), ('get_speed_accuracy_bad_status', f_dichte)):
+        cpu.AddHook(S[[k for k in S if teil in k][0]] & ~1, f)
     def ende():
-        print("REPLAY zyklen=%d init=%d upd=%d ueberzaehlig=%d" % (st['cyc'], st['init'], st['sys'], st['n_over']))
+        print("REPLAY zyklen=%d init=%d upd=%d ueberzaehlig=%d druck_im_zyklus_neu=%d vor_dichte_zurueckgesetzt=%d" % (st['cyc'], st['init'], st['sys'], st['n_over'], st['spaet'], st['zurueck']))
     global _ende
     _ende = ende
 def bericht():
