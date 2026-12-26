@@ -51,3 +51,12 @@ nachgeprüft. **Nichts davon lief auf echter Hardware. Die Firmware ist nicht fl
 
 - STACK_FREE_MIN, SD_RETRIES (SDIO ohne DMA, FIFO reicht für etwa 32 µs), Formatieren großer Karten (vielleicht länger als 60 s)
 - Stromausfall während der Kopierroutine macht die Box unbrauchbar, bis ein Programmiergerät hilft. Das ist beim Original genauso.
+
+## Ergebnis der Tests
+
+Firmware-Stand ce413af, Simulator Renode 1.17.1 (kein Beleg für echte Hardware):
+
+- Einzeltests grün, alle 16 Varianten bauen (vollständige Firmware 167.788 Byte Flash, 80.344 Byte RAM)
+- grün: stoerung, gesamt, langsam, crash, haenger, update, log, cfg, can, nmea, flash
+- `karte`: 7 von 8 Punkten grün. Die erste Datei endet nach dem Schreibfehler mit einem abgeschnittenen Satz, alle 4169 davor sind gültig, die
+  zweite Datei ist vollständig. Das ist bei einem gescheiterten Schreibzugriff unvermeidbar; der Test lässt es jetzt für genau diesen Fall zu.

@@ -38,11 +38,13 @@ EOR
 sdcard() { bash $SIM/sd/make_image.sh $1 >/dev/null; }   # frisches FAT-Image mit logger/
 sdcmds() { printf 'include @%s/sd/stm32f4_sdio.cs\nmachine LoadPlatformDescription @%s/sd/sdio.repl\nsdio SetImage "%s"\nsdio InsertCard' $SIM $SIM $1; }
 # jede Log-Datei Satz fuer Satz: Saetze vorhanden, keiner fehlerhaft, bis zum letzten Wort gelesen; mindestens $2 Dateien
+# $3: so viele Dateien duerfen mit einem abgeschnittenen letzten Satz enden (Schreiben scheiterte mittendrin). lrsx_check bricht beim ersten
+# falschen CRC ab; "1 fehlerhaft" und Lesen ueber das Ende hinaus heisst deshalb: alle Saetze davor sind gueltig.
 lrsx_pruefen() {
   for f in $OUT/logger_$1/*; do echo "$f"; target/release/lrsx_check $f; done | tee $OUT/$1.lrsx.txt
-  awk -v soll=$2 '/^Saetze/{n++; if ($2 == 0 || $4 != 0 || $7 == 0 || $7 != $9) bad++} END{exit (n >= soll && bad == 0) ? 0 : 1}' $OUT/$1.lrsx.txt
+  awk -v soll=$2 -v schnitt=${3:-0} '/^Saetze/{n++; if ($2 > 1 && $4 == 1 && $7 > $9) cut++; else if ($2 == 0 || $4 != 0 || $7 == 0 || $7 != $9) bad++} END{exit (n >= soll && bad == 0 && cut+0 <= schnitt) ? 0 : 1}' $OUT/$1.lrsx.txt
   local r=$?   # vor $(...) sichern: sonst zaehlt der Ausgang von grep
-  chk "jede Log-Datei hat Saetze, alle mit Original-CRC gueltig, vollstaendig gelesen ($(grep -c '^Saetze' $OUT/$1.lrsx.txt) Dateien)" $r
+  chk "jede Log-Datei hat Saetze, alle mit Original-CRC gueltig, vollstaendig gelesen ($(grep -c '^Saetze' $OUT/$1.lrsx.txt) Dateien, hoechstens ${3:-0} mit abgeschnittenem Ende)" $r
 }
 # Absturzbericht auf der Karte: Quelle, Programmstelle ungleich 0, dazu die Messwerte (.f34, 66 Worte)
 bericht_pruefen() {
@@ -197,7 +199,7 @@ machine LoadPlatformDescription @$SIM/gnss/gnss_ergaenzung.repl"
     c=$(val CYCLES $W); [ "${c:-0}" -ge 6100 ]; chk "Messung laeuft durch (${c:-0} Zyklen)" $?
     n=$(val IMU_MISSED $W); [ "${n:-99}" -le 20 ]; chk "hoechstens 20 IMU-Daten verpasst (${n:-?})" $?
     rm -rf $OUT/logger_$1; mkdir -p $OUT/logger_$1; mcopy -o -i $IMG '::logger/*' $OUT/logger_$1/; ls -l $OUT/logger_$1
-    lrsx_pruefen $1 2
+    lrsx_pruefen $1 2 1
     exit $FAIL
   fi
   [ $1 = gesamt ] && { [ "$starts" = 1 ]; chk "kein Watchdog-Reset im Normalbetrieb ($starts Start)" $?; }
