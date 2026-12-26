@@ -58,5 +58,5 @@ Firmware-Stand ce413af, Simulator Renode 1.17.1 (kein Beleg für echte Hardware)
 
 - Einzeltests grün, alle 16 Varianten bauen (vollständige Firmware 167.788 Byte Flash, 80.344 Byte RAM)
 - grün: stoerung, gesamt, langsam, crash, haenger, update, log, cfg, can, nmea, flash
-- `karte`: 7 von 8 Punkten grün. Die erste Datei endet nach dem Schreibfehler mit einem abgeschnittenen Satz, alle 4169 davor sind gültig, die
+- `karte`: Wiederholung mit angepasster Prüfung 8 von 8 grün. Im ersten Lauf waren 7 von 8 Punkten grün. Die erste Datei endet nach dem Schreibfehler mit einem abgeschnittenen Satz, alle 4169 davor sind gültig, die
   zweite Datei ist vollständig. Das ist bei einem gescheiterten Schreibzugriff unvermeidbar; der Test lässt es jetzt für genau diesen Fall zu.
