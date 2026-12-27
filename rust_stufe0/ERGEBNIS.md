@@ -3,6 +3,7 @@
 Alles auf dem Mac gebaut (nice, cargo -j 2). Nichts auf dem Pi, nichts gepostet/gepusht.
 GPL-3: `larus_algo` ist eine Bearbeitung von Klaus Schaefers Code (GPL-3.0-or-later), nur lokal.
 Ordner: `<BAU>/larus/rust_stufe0/` (`fw/` = Firmware-Skelett, `algo/` = Crate + Prüfstand).
+Nachtrag 27.12.2026: `fw/`, `esp_min/` und `scripts_nav/` sind entfernt (ersetzt durch `rust_stufe4/fw4` und `rust_stufe3/esp`). Letzter Stand mit diesen Ordnern: Commit dc962e7.
 
 ## 1. Stufe 0: Passt Rust in 384 KB Flash?
 
